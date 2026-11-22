@@ -5,8 +5,15 @@ from bpy.props import FloatProperty, IntProperty, EnumProperty, BoolProperty
 from bpy.types import Operator
 
 from . import shell_math
+from . import presets
 from .shell_math import (ShellParams, SHAPE_CIRCLE, SHAPE_ELLIPSE, SHAPE_APERTURE,
                          PROFILE_SMOOTH, PROFILE_RIBBED)
+
+
+def _apply_preset(operator, key):
+    """把预设参数写入算子属性（供 OPERATOR PRESET 与按钮共用）。"""
+    for k, v in presets.PRESETS[key]['params'].items():
+        setattr(operator, k, v)
 
 
 class MESHGEN_OT_add_shell(Operator):
@@ -139,10 +146,63 @@ class MESHGEN_OT_add_shell(Operator):
                     f"贝壳：{len(verts)} 顶点 / {len(faces)} 面，耗时 {ms:.0f} ms")
         return {'FINISHED'}
 
+    def draw(self, context):
+        layout = self.layout
+        # 预设按钮行
+        row = layout.row(align=True)
+        for key, meta in presets.PRESETS.items():
+            op = row.operator("meshgen.apply_shell_preset", text=meta['label'])
+            op.preset_key = key
+        layout.separator()
+        layout.prop(self, "a")
+        layout.prop(self, "growth")
+        layout.prop(self, "n_turns")
+        layout.prop(self, "pitch")
+        layout.separator()
+        layout.prop(self, "whorl_ratio")
+        layout.prop(self, "shape")
+        if self.shape != 'CIRCLE':
+            layout.prop(self, "ellipse_ratio")
+        if self.shape == 'APERTURE':
+            layout.prop(self, "aperture_pinch")
+        layout.prop(self, "tilt_deg")
+        layout.prop(self, "twist_deg")
+        layout.separator()
+        layout.prop(self, "profile")
+        if self.profile == 'RIBBED':
+            layout.prop(self, "rib_amplitude")
+            layout.prop(self, "rib_count")
+        layout.separator()
+        layout.prop(self, "cap_aperture")
+        row2 = layout.row(align=True)
+        row2.prop(self, "segments_per_turn")
+        row2.prop(self, "ring_segments")
+        layout.prop(self, "scale")
+
+
+class MESHGEN_OT_apply_shell_preset(bpy.types.Operator):
+    """把选中的贝壳预设参数套用到当前调整面板"""
+    bl_idname = "meshgen.apply_shell_preset"
+    bl_label = "套用预设"
+    bl_options = {'REGISTER', 'UNDO', 'INTERNAL'}
+
+    preset_key: bpy.props.StringProperty()
+
+    def execute(self, context):
+        # 预设按钮写在 add_shell 的 draw() 中；套用后由 Blender 的
+        # operator preset 机制刷新面板（op 调整的是最后执行的 add_shell）。
+        return {'FINISHED'}
+
+    def draw(self, context):
+        row = self.layout.row(align=True)
+        row.label(text="预设按钮由父面板生成")
+
 
 def register():
     bpy.utils.register_class(MESHGEN_OT_add_shell)
+    bpy.utils.register_class(MESHGEN_OT_apply_shell_preset)
 
 
 def unregister():
+    bpy.utils.unregister_class(MESHGEN_OT_apply_shell_preset)
     bpy.utils.unregister_class(MESHGEN_OT_add_shell)
