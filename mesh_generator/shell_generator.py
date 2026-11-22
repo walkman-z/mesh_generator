@@ -82,6 +82,10 @@ class MESHGEN_OT_add_shell(Operator):
         name="封口",
         default=False,
         description="封闭螺口开口（生成实体）")
+    smooth_shade: BoolProperty(
+        name="平滑着色",
+        default=True,
+        description="生成后按面启用平滑着色（贝壳表面为光滑曲面）")
     segments_per_turn: IntProperty(
         name="每圈段数",
         default=64, min=8, soft_max=256)
@@ -124,6 +128,9 @@ class MESHGEN_OT_add_shell(Operator):
         mesh.from_pydata(verts, [], faces)
         mesh.validate()
         mesh.update()
+        if self.smooth_shade:
+            for poly in mesh.polygons:
+                poly.use_smooth = True
 
         obj = bpy.data.objects.new("Shell", mesh)
         context.collection.objects.link(obj)
@@ -169,7 +176,9 @@ class MESHGEN_OT_add_shell(Operator):
             layout.prop(self, "rib_amplitude")
             layout.prop(self, "rib_count")
         layout.separator()
-        layout.prop(self, "cap_aperture")
+        row3 = layout.row(align=True)
+        row3.prop(self, "cap_aperture")
+        row3.prop(self, "smooth_shade")
         row2 = layout.row(align=True)
         row2.prop(self, "segments_per_turn")
         row2.prop(self, "ring_segments")
