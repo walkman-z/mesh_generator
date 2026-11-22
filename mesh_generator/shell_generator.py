@@ -10,12 +10,6 @@ from .shell_math import (ShellParams, SHAPE_CIRCLE, SHAPE_ELLIPSE, SHAPE_APERTUR
                          PROFILE_SMOOTH, PROFILE_RIBBED)
 
 
-def _apply_preset(operator, key):
-    """把预设参数写入算子属性（供 OPERATOR PRESET 与按钮共用）。"""
-    for k, v in presets.PRESETS[key]['params'].items():
-        setattr(operator, k, v)
-
-
 class MESHGEN_OT_add_shell(Operator):
     """参数化生成海螺/贝壳网格，添加到 3D 游标处"""
     bl_idname = "meshgen.add_shell"
@@ -148,11 +142,13 @@ class MESHGEN_OT_add_shell(Operator):
 
     def draw(self, context):
         layout = self.layout
-        # 预设按钮行
+        # 预设按钮：直接以预设参数调用本算子（Blender 内置 Primitive 的标准模式）。
+        # 点击即在游标处新增一个该形态的贝壳，F9 面板可继续微调。
         row = layout.row(align=True)
-        for key, meta in presets.PRESETS.items():
-            op = row.operator("meshgen.apply_shell_preset", text=meta['label'])
-            op.preset_key = key
+        for meta in presets.PRESETS.values():
+            op = row.operator("meshgen.add_shell", text=meta['label'])
+            for k, v in meta['params'].items():
+                setattr(op, k, v)
         layout.separator()
         layout.prop(self, "a")
         layout.prop(self, "growth")
@@ -180,29 +176,9 @@ class MESHGEN_OT_add_shell(Operator):
         layout.prop(self, "scale")
 
 
-class MESHGEN_OT_apply_shell_preset(bpy.types.Operator):
-    """把选中的贝壳预设参数套用到当前调整面板"""
-    bl_idname = "meshgen.apply_shell_preset"
-    bl_label = "套用预设"
-    bl_options = {'REGISTER', 'UNDO', 'INTERNAL'}
-
-    preset_key: bpy.props.StringProperty()
-
-    def execute(self, context):
-        # 预设按钮写在 add_shell 的 draw() 中；套用后由 Blender 的
-        # operator preset 机制刷新面板（op 调整的是最后执行的 add_shell）。
-        return {'FINISHED'}
-
-    def draw(self, context):
-        row = self.layout.row(align=True)
-        row.label(text="预设按钮由父面板生成")
-
-
 def register():
     bpy.utils.register_class(MESHGEN_OT_add_shell)
-    bpy.utils.register_class(MESHGEN_OT_apply_shell_preset)
 
 
 def unregister():
-    bpy.utils.unregister_class(MESHGEN_OT_apply_shell_preset)
     bpy.utils.unregister_class(MESHGEN_OT_add_shell)
