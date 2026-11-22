@@ -1,0 +1,4 @@
+.blender_test/
+__pycache__/
+*.blend1
+*.pyc
