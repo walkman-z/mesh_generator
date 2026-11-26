@@ -6,6 +6,7 @@ import bpy
 def menu_func(self, context):
     self.layout.separator()
     self.layout.operator("meshgen.add_shell", text="海螺/贝壳")
+    self.layout.operator("meshgen.add_ruffle_skirt", text="褶边裙子")
 
 
 def register():

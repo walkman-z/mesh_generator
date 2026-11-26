@@ -1,0 +1,284 @@
+"""褶边裙子的数学层：不依赖 bpy，纯计算，便于离线测试。
+
+裙子看作一摞闭合环：
+  * 裙身（腰头 + 裙体）每环顶点数固定为 n0，纯四边形；
+  * 褶边按“级”逐级翻倍：第 L 级每环 n0·2^L 个顶点，
+    级与级之间是一条 2:1 过渡带（三角 + 四边，或全四边）；
+  * 褶边顶点沿褶边面法向做周期偏移，大周期 + 小周期叠加：
+        P(u, v) = S(u) + 轮廓(v) + N̂ · Σ A_i(v) · g_i(u)
+    u 为环向参数（0..1），v 从缝线 0 到自由边 1，S(u) 是缝线上的点。
+
+某一周期能否落在某一环上取决于采样：环顶点数 n 必须是周期数 N 的
+整数倍且 n/N ≥ 2（2 即隔点交错的极限）。因此细波只会在细分后的环上
+出现，第一级环上则表现为隔点交错。
+"""
+
+import math
+import random
+from math import sin, cos, pi, radians
+
+# 2:1 过渡带拓扑
+TRANSITION_TRI = 'TRI'    # 每个粗环顶点下方一个三角 + 一个四边
+TRANSITION_QUAD = 'QUAD'  # 全四边（拱石形四边形），粗环顶点数须为偶数
+
+
+class RuffleParams:
+    """褶边裙子的参数集合（纯数据，属性名与算子属性一一对应）。"""
+
+    __slots__ = (
+        # 裙身
+        'waist_radius', 'hem_radius', 'skirt_length', 'waistband_height',
+        'flare_power', 'body_rows', 'base_segments',
+        # 褶边
+        'levels', 'rows_per_level', 'ruffle_width',
+        'flare_seam', 'flare_edge', 'row_bias', 'transition',
+        # 波浪
+        'waves_big', 'amp_big', 'phase_big', 'big_power',
+        'waves_small', 'amp_small', 'phase_small', 'small_seam',
+        'jitter', 'seed',
+        # 层数
+        'tiers', 'tier2_scale', 'tier2_phase',
+        # 其他
+        'scale',
+    )
+
+    def __init__(self):
+        self.waist_radius = 0.45     # 腰围半径
+        self.hem_radius = 1.0        # 裙摆半径
+        self.skirt_length = 0.8      # 裙长（不含腰头与褶边）
+        self.waistband_height = 0.2  # 腰头高度，0 表示不做腰头
+        self.flare_power = 1.0       # 裙摆曲线，1 = 直筒 A 字
+        self.body_rows = 5           # 裙身行数
+        self.base_segments = 48      # 裙身每圈顶点数 n0
+
+        self.levels = 2              # 细分级数
+        self.rows_per_level = 3      # 每级行数
+        self.ruffle_width = 0.55     # 褶边宽度
+        self.flare_seam = 70.0       # 缝线处外张角（度）
+        self.flare_edge = 55.0       # 自由边外张角（度）
+        self.row_bias = 1.2          # 行距偏向缝线，大于 1 时缝线一侧更密
+        self.transition = TRANSITION_TRI
+
+        self.waves_big = 12          # 大周期：一圈的大波数
+        self.amp_big = 0.22          # 大波在自由边的幅度
+        self.phase_big = 0.0         # 大波相位（度）
+        self.big_power = 0.9         # 大波幅度从缝线到自由边的增长指数
+        self.waves_small = 48        # 小周期：一圈的细齿数，0 表示不加
+        self.amp_small = 0.06        # 小波在自由边的幅度
+        self.phase_small = 0.0       # 小波相位（度）
+        self.small_seam = 0.7        # 小波在缝线处的幅度占自由边的比例
+        self.jitter = 0.0            # 每个波幅度的随机起伏比例
+        self.seed = 0                # 随机种子
+
+        self.tiers = 1               # 褶边层数
+        self.tier2_scale = 1.5       # 第二层宽度倍数
+        self.tier2_phase = 90.0      # 第二层相位偏移（度）
+
+        self.scale = 1.0
+
+
+class CircleLoop:
+    """水平圆形闭合环。
+
+    sample(u) 返回 (S, T, H)：环上点、切向、沿表面向下的单位方向。
+    外向 O = H × T，向上方向 Up = -H。褶边算法只依赖这三个量，
+    以后换成任意网格循环边时只需提供同样的采样。
+    """
+
+    def __init__(self, radius, z):
+        self.radius = radius
+        self.z = z
+
+    def sample(self, u):
+        th = 2.0 * pi * u
+        c, s = cos(th), sin(th)
+        return (self.radius * c, self.radius * s, self.z), (-s, c, 0.0), (0.0, 0.0, -1.0)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def nearest_divisor(n, value):
+    """n 的约数中最接近 value 的一个；并列时取较小者（每周期采样更多）。"""
+    best_key, best = None, 1
+    for d in range(1, n + 1):
+        if n % d == 0:
+            key = (abs(d - value), d)
+            if best_key is None or key < best_key:
+                best_key, best = key, d
+    return best
+
+
+class _Wave:
+    """一个周期分量 g(u) = w(u)·cos(2π·N·u + φ)。
+
+    用 cos 且相位为 0 时波峰落在 u = 0 上，这样隔点交错的环（n = 2N）
+    采到的是 +1/-1 交替，细分后的环采到的是完整的余弦。
+    """
+
+    def __init__(self, count, phase_deg, n_ref, jitter, rng):
+        self.count = nearest_divisor(n_ref, max(1, int(count)))
+        self.shift = radians(phase_deg) / (2.0 * pi)  # 以周期为单位
+        self.weights = ([1.0 + jitter * rng.uniform(-1.0, 1.0) for _ in range(self.count)]
+                        if jitter > 0.0 else None)
+
+    def gain(self, n):
+        """环顶点数 n 能否采样下该周期：能则为 1，否则为 0。"""
+        return 1.0 if (n % self.count == 0 and n // self.count >= 2) else 0.0
+
+    def value(self, u):
+        x = (self.count * u + self.shift) % self.count
+        v = cos(2.0 * pi * x)
+        if self.weights is not None:
+            # 每个波一个权重，在过零点处切换（该处 cos 为 0，函数保持连续）
+            v *= self.weights[int(x + 0.75) % self.count]
+        return v
+
+
+def _quad_band(faces, upper, lower, n):
+    """两个同为 n 个顶点的环之间的 n 个四边形（法线朝外）。"""
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append((upper + i, lower + i, lower + j, upper + j))
+
+
+def _transition_band(faces, upper, lower, n, style):
+    """粗环 upper（n 个顶点）到细环 lower（2n 个顶点）的 2:1 过渡带。
+
+    细环偶数号顶点与粗环顶点同相位（u = i/n），奇数号是新增的中点。
+    """
+    m = 2 * n
+    if style == TRANSITION_QUAD and n % 2 == 0:
+        # 每一对粗环顶点分配 4 个细环顶点：偶数号粗环顶点下方是拱石形
+        # 四边形（两条斜边），奇数号下方是竖直边，中间夹两个梯形。
+        for k in range(n // 2):
+            c0 = upper + 2 * k
+            c1 = c0 + 1
+            c2 = upper + (2 * k + 2) % n
+            a = 4 * k
+            faces.append((c0, lower + (a - 1) % m, lower + a, lower + (a + 1) % m))
+            faces.append((c0, lower + (a + 1) % m, lower + (a + 2) % m, c1))
+            faces.append((c1, lower + (a + 2) % m, lower + (a + 3) % m, c2))
+    else:
+        for i in range(n):
+            c = upper + i
+            c1 = upper + (i + 1) % n
+            f0, f1 = lower + 2 * i, lower + 2 * i + 1
+            f2 = lower + (2 * i + 2) % m
+            faces.append((c, f0, f1))
+            faces.append((c, f1, f2, c1))
+
+
+def _add_circle_ring(verts, n, radius, z):
+    base = len(verts)
+    for j in range(n):
+        th = 2.0 * pi * j / n
+        verts.append((radius * cos(th), radius * sin(th), z))
+    return base
+
+
+def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, rng, info):
+    """从缝线环 seam_base（n0 个顶点）向下长出一条褶边。
+
+    第 k 行的环向参数 v_k = (k/K)^row_bias；第 L 级的环有 n0·2^L 个顶点。
+    """
+    levels = max(1, int(p.levels))
+    per_level = max(1, int(p.rows_per_level))
+    total = levels * per_level
+
+    n_ref = 2 * n0
+    big = _Wave(p.waves_big, p.phase_big + phase_shift, n_ref, p.jitter, rng)
+    small = (_Wave(p.waves_small, p.phase_small + phase_shift, n_ref, p.jitter, rng)
+             if int(p.waves_small) > 0 else None)
+    if info is not None:
+        info['waves_big'] = big.count
+        info['waves_small'] = small.count if small else 0
+
+    beta0 = radians(p.flare_seam)
+    beta1 = radians(p.flare_edge)
+    q_h = q_o = 0.0      # 轮廓在 (H, O) 基下的累计偏移
+    v_prev = 0.0
+    prev_base, prev_n = seam_base, n0
+
+    for k in range(1, total + 1):
+        v = (k / total) ** p.row_bias
+        n = n0 << ((k - 1) // per_level + 1)
+
+        # 外张角随 v 变化，沿折线累积轮廓
+        beta_mid = beta0 + (beta1 - beta0) * (v_prev + v) * 0.5
+        step = width * (v - v_prev)
+        q_h += step * cos(beta_mid)
+        q_o += step * sin(beta_mid)
+        cb = cos(beta0 + (beta1 - beta0) * v)
+        sb = sin(beta0 + (beta1 - beta0) * v)
+
+        a_big = p.amp_big * (v ** p.big_power) * big.gain(n)
+        a_small = (p.amp_small * (p.small_seam + (1.0 - p.small_seam) * v) * small.gain(n)
+                   if small else 0.0)
+
+        base = len(verts)
+        for j in range(n):
+            u = j / n
+            s, t, h = loop.sample(u)
+            o = _cross(h, t)
+            d = a_big * big.value(u)
+            if small:
+                d += a_small * small.value(u)
+            # N̂ = cb·O - sb·H（外张角为 0 时指向外，为 90 时指向上）
+            kh = q_h - sb * d
+            ko = q_o + cb * d
+            verts.append((s[0] + kh * h[0] + ko * o[0],
+                          s[1] + kh * h[1] + ko * o[1],
+                          s[2] + kh * h[2] + ko * o[2]))
+
+        if n == prev_n:
+            _quad_band(faces, prev_base, base, n)
+        else:
+            _transition_band(faces, prev_base, base, prev_n, p.transition)
+        prev_base, prev_n, v_prev = base, n, v
+
+
+def build_skirt(p):
+    """生成褶边裙子，返回 (verts, faces, info)。
+
+    原点在腰头顶端中心，Z 轴向上。裙身与第一层褶边连成一张开放曲面，
+    第二层褶边是挂在同一缝线内侧的独立曲面。
+    """
+    rng = random.Random(int(p.seed))
+    n0 = max(8, int(p.base_segments))
+    if p.transition == TRANSITION_QUAD and n0 % 2:
+        n0 += 1
+    rows_body = max(1, int(p.body_rows))
+
+    verts, faces = [], []
+
+    # 裙身：腰头 + 裙体，每环 n0 个顶点
+    ring_bases = [_add_circle_ring(verts, n0, p.waist_radius, 0.0)]
+    z = 0.0
+    if p.waistband_height > 0.0:
+        z -= p.waistband_height
+        ring_bases.append(_add_circle_ring(verts, n0, p.waist_radius, z))
+    for r in range(1, rows_body + 1):
+        t = r / rows_body
+        radius = p.waist_radius + (p.hem_radius - p.waist_radius) * (t ** p.flare_power)
+        ring_bases.append(_add_circle_ring(verts, n0, radius, z - p.skirt_length * t))
+    for a, b in zip(ring_bases, ring_bases[1:]):
+        _quad_band(faces, a, b, n0)
+    hem_z = z - p.skirt_length
+
+    info = {}
+    _add_frill(verts, faces, p, CircleLoop(p.hem_radius, hem_z),
+               ring_bases[-1], n0, p.ruffle_width, 0.0, rng, info)
+
+    if int(p.tiers) >= 2:
+        gap = 0.02 * p.hem_radius + 1e-4
+        base2 = _add_circle_ring(verts, n0, p.hem_radius - gap, hem_z)
+        _add_frill(verts, faces, p, CircleLoop(p.hem_radius - gap, hem_z),
+                   base2, n0, p.ruffle_width * p.tier2_scale, p.tier2_phase, rng, None)
+
+    if p.scale != 1.0:
+        verts = [(x * p.scale, y * p.scale, z * p.scale) for x, y, z in verts]
+    return verts, faces, info
