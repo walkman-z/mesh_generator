@@ -131,6 +131,32 @@ class _Wave:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
 
+    def pleat(self, u, peak_share=0.5, smooth=0.5):
+        """折裥波形：一片片向外鼓起的褶片，片间是折痕。
+
+            v = 2·cos(π s / 2)^p − 1,   p = 1 + 3·smooth
+
+        s∈[0,1] 是褶内相位（0 = 褶顶中心，1 = 折痕中心）：
+        - s=0 处 cos=1 → v=+1，且导数恒为 0，所以**褶顶始终是圆顶**；
+        - s=1 处 cos=0 → v=−1；p 越大，那里的导数越接近 0，
+          折痕从**尖 V** 过渡到**圆润的低谷**（smooth 参数控制）。
+
+        peak_share 控制褶顶占的角度比例（0.5 = 褶顶与折痕各半）。
+        幅度始终 ±1，与 p 无关。
+        """
+        w = min(max(peak_share, 0.2), 0.85)
+        p = 1.0 + 3.0 * min(max(smooth, 0.0), 1.0)
+        x = (self.count * u + self.shift) % self.count
+        t = (x / self.count) % 1.0
+        if t < w:
+            s = t / w                      # 0..1：褶顶中心 → 折痕
+        else:
+            s = 1.0 - (t - w) / (1.0 - w)  # 1..0：折痕 → 下一个褶顶
+        v = 2.0 * (cos(pi * s * 0.5) ** p) - 1.0
+        if self.weights is not None:
+            v *= self.weights[int(x + 0.75) % self.count]
+        return v
+
     def pleated(self, u, peak_share):
         """折裥波形：先做余弦波动，再把**波峰与波谷各自在切向上缩放**。
 

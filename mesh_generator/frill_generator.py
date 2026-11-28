@@ -66,8 +66,12 @@ def frill_props(update=None):
         'big_power': FloatProperty(
             name="大波增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
             description="幅度从缝线到自由边的增长曲线", **options),
+        'crease_smooth': FloatProperty(
+            name="折痕圆润度", default=_D.crease_smooth, min=0.0, max=1.0,
+            description="0 是尖 V 折痕（简单折裥）；越大折痕越圆润，接近布料实际形态",
+            **options),
         'peak_width': FloatProperty(
-            name="波峰占宽", default=_D.peak_width, min=0.15, max=0.88,
+            name="褶顶占宽", default=_D.peak_width, min=0.15, max=0.88,
             description="波峰在环向上占的比例：0.5 是等宽余弦；越大波峰越宽、波谷越窄，"
                         "两者都保持圆润，交界处形成尖折痕（折裥效果）", **options),
         'waves_small': IntProperty(
@@ -518,6 +522,7 @@ def draw_params(layout, s, n_loop):
     row.prop(s, "waves_big")
     row.prop(s, "amp_big")
     layout.prop(s, "peak_width")
+    layout.prop(s, "crease_smooth")
     layout.prop(s, "big_power")
     layout.prop(s, "phase_big")
     row = layout.row(align=True)

@@ -29,6 +29,7 @@ class FrillParams:
         'ruffle_width', 'flare_edge',                    # 褶边
         'levels', 'rows_per_level', 'row_bias', 'transition',
         'waves_big', 'amp_big', 'phase_big', 'big_power', 'peak_width',   # 波浪
+        'crease_smooth',
         'waves_small', 'amp_small', 'phase_small',
         'jitter', 'seed',
         'smooth_shade',
@@ -45,10 +46,14 @@ class FrillParams:
         self.waves_big = 12          # 大周期：一圈的大波数
         self.amp_big = 0.22          # 大波在自由边的幅度
         self.phase_big = 0.0
-        self.big_power = 0.9
-        # 峰占的切向比例：0.5 = 标准余弦（峰谷等宽）；越大峰越宽、谷越窄，
-        # 两者都保持圆润的弧，交界处是尖折痕。0.68 时褶裥感明显。
-        self.peak_width = 0.68
+        # 振幅随高度的增长指数：3 表示缝线附近几乎平、越到边缘起伏越强，
+        # 这才是一片片外翘的褶片（指数小则整条褶边都在起伏，像波纹）
+        self.big_power = 3.0
+        # 褶顶占的角度比例：0.5 = 褶顶与折痕过渡各半；越大褶片越宽。
+        self.peak_width = 0.5
+        # 折痕圆润度：0 = 尖 V 折痕（手作简化样例那种），1 = 很圆的过渡。
+        # 实际成品通常要圆润一些，默认 0.45。
+        self.crease_smooth = 0.45
         self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
         self.amp_small = 0.04
         self.phase_small = 0.0
@@ -221,13 +226,15 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
             o = (h[1] * t[2] - h[2] * t[1],
                  h[2] * t[0] - h[0] * t[2],
                  h[0] * t[1] - h[1] * t[0])
-            # 折裥：沿法向偏移（N̂ = cb·O − sb·H）。相位分段缩放让峰宽谷窄、
-            # 各自保持圆弧、交界处形成尖折痕。
-            d = a_big * big.pleated(j / n, p.peak_width)
+            # 折裥：振幅沿**径向 h**，也就是里外波浪（俯视看边缘一进一出）。
+            # 注意 loop_frames 里 h 是径向、o = h×t 是竖直：
+            #   q_h 累加径向（外张），q_o 累加竖直（下垂）。
+            # 振幅必须加到 h 上才是里外起伏；加到 o 上会变成上下起伏。
+            d = a_big * big.pleat(j / n, p.peak_width, p.crease_smooth)
             if small:
-                d += a_small * small.pleated(j / n, p.peak_width)
-            kh = q_h - sb * d
-            ko = q_o + cb * d
+                d += a_small * small.pleat(j / n, p.peak_width, p.crease_smooth)
+            kh = q_h + d
+            ko = q_o
             new_verts.append((s[0] + kh * h[0] + ko * o[0],
                               s[1] + kh * h[1] + ko * o[1],
                               s[2] + kh * h[2] + ko * o[2]))
