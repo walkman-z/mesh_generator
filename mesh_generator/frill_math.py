@@ -1,16 +1,17 @@
 """边界褶边的数学层：任意闭合环上的焊接式褶边，不依赖 bpy，纯计算。
 
-与 ruffle_math（整条裙子）共用波浪规则：大波沿褶边面法向，小波沿面内坡向，
-二者垂直；小波只落在第 2 级起的环上。区别在于环从哪来：
+与 ruffle_math（整条裙子）共用波浪规则：大波与小波都沿褶边面法向，
+小波只落在第 2 级起的环上。褶边还有“外凸偏置”：整个波形向外平移，
+让波峰更凸、内凹更浅，褶边从缝线处往外张开（bulge）。
+
+区别在于环从哪来：
 
 - 裙子的环是水平圆 CircleLoop，缝线角继承裙身；
 - 这里的环是任意边界循环边 BoundaryLoop：
   * 环上参数按弧长均匀分布（点距不均时波浪依然均匀铺开）；
   * 垂坠方向 H 取环顶点相邻面法向的平均（布料如果继续往下走的方向），
     褶边在缝线处完全沿原面的延续方向（外张角固定为 0），再弯向自由边角度；
-  * 首圈顶点直接焊在环顶点上（seam_indices 引用原网格顶点，不产生新顶点），
-    所以新增顶点全部是褶边自己的——重挂时按“顶点索引 >= 生成时的网格顶点数”
-    判别并只删自己的面。
+  * 首圈顶点直接焊在环顶点上（seam_indices 引用原网格顶点，不产生新顶点）。
 """
 
 import math
@@ -26,7 +27,7 @@ class FrillParams:
     __slots__ = (
         'ruffle_width', 'flare_edge',                    # 褶边
         'levels', 'rows_per_level', 'row_bias', 'transition',
-        'waves_big', 'amp_big', 'phase_big', 'big_power',   # 波浪
+        'waves_big', 'amp_big', 'phase_big', 'big_power', 'bulge',   # 波浪
         'waves_small', 'amp_small', 'phase_small',
         'jitter', 'seed',
         'smooth_shade',
@@ -44,6 +45,10 @@ class FrillParams:
         self.amp_big = 0.22          # 大波在自由边的幅度
         self.phase_big = 0.0
         self.big_power = 0.9
+        # 外凸偏置：把整个波形向“离开物体”的方向平移，量以 amp_big 为单位。
+        # 波峰更外凸、内凹变浅，褶边从缝线处往外张开（0 时波形正负对称，像一块
+        # 被上下掰弯的板；0.25 是典型荷叶边）。
+        self.bulge = 0.25
         self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
         self.amp_small = 0.04
         self.phase_small = 0.0
@@ -216,10 +221,16 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
             o = (h[1] * t[2] - h[2] * t[1],
                  h[2] * t[0] - h[0] * t[2],
                  h[0] * t[1] - h[1] * t[0])
-            d = a_big * big.value(j / n)
-            e = a_small * small.value(j / n) if small else 0.0
-            kh = q_h - sb * d + cb * e
-            ko = q_o + cb * d + sb * e
+            # 大波沿法向 N̂；外凸偏置是同一方向上的常数平移，量以 amp_big 为单位。
+            # a_big 从缝线处的 0 长到自由边满幅，所以偏置也自然从 0 长起来——
+            # 缝线处不会错位，越往外越张开。
+            d = a_big * (big.value(j / n) + p.bulge)
+            # 小波也沿法向：它反映的是布料沿环向被推挤出的细褶，起伏方向与大波相同
+            # （沿坡向偏移只会让相邻顶点同向滑动，轮廓几乎不变，参数等于失效）。
+            if small:
+                d += a_small * small.value(j / n)
+            kh = q_h - sb * d
+            ko = q_o + cb * d
             new_verts.append((s[0] + kh * h[0] + ko * o[0],
                               s[1] + kh * h[1] + ko * o[1],
                               s[2] + kh * h[2] + ko * o[2]))
