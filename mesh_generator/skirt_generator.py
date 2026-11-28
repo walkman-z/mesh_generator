@@ -161,7 +161,7 @@ class MESHGEN_OT_add_ruffle_skirt(Operator):
             row.prop(self, "seed")
 
         layout.separator()
-        layout.label(text="层数", icon='COPY_ON')
+        layout.label(text="层数", icon='LAYER_ACTIVE')
         layout.prop(self, "tiers")
         if self.tiers >= 2:
             layout.prop(self, "tier2_scale")

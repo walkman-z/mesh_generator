@@ -90,6 +90,7 @@ export BLENDER_USER_SCRIPTS="D:/DEEPSEEK/网格生成器/.blender_test/scripts" 
 BLENDER="D:/SOFTWEAR/blender-5.2-stock/blender.exe"
 run() { "$BLENDER" --background --factory-startup --python "$@"; }
 
+run tests/icon_check.py         # 面板里用到的图标名都存在（无头模式不画面板，只能扫源码）
 run tests/smoke_test.py          # 海螺：自动贴合公式、不漏缝不变量、朝向、拓扑、预设
 run tests/geometry_check.py      # 海螺：法线朝向、流形边、尖端收口
 run tests/skirt_smoke_test.py    # 裙子：过渡带拓扑、朝向一致性、边界边、采样规则
@@ -118,7 +119,7 @@ tests/
   smoke_test.py        geometry_check.py      skirt_smoke_test.py
   render_preview.py    render_skirt.py        run_tests.sh
   render_utils.py      render_shell_grid.py   render_skirt_grid.py
-  pixel_check.py       # 读不了图时的降级检查
+  icon_check.py        pixel_check.py
 ```
 
 数学模型：

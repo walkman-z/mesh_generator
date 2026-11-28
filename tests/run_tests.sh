@@ -16,6 +16,7 @@ export BLENDER_USER_EXTENSIONS="$ROOT/.blender_test/extensions"
 # Blender 对未捕获的 Python 异常默认返回 0，必须用 --python-exit-code 才会返回非零
 run() { "$BLENDER_BIN" --background --factory-startup --python-exit-code 1 --python "$@"; }
 
+run tests/icon_check.py
 run tests/smoke_test.py
 run tests/geometry_check.py
 run tests/skirt_smoke_test.py
