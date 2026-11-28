@@ -62,6 +62,8 @@ def main():
 
     # 实时调参：参数存在物体上，一改动就重建网格；N 面板已注册
     assert bpy.types.VIEW3D_PT_mesh_generator.is_registered, "已安装的版本没有 N 面板"
+    assert hasattr(bpy.ops.meshgen, "add_frill"), "已安装的版本没有边界褶边算子"
+    assert hasattr(bpy.ops.meshgen, "detach_frill"), "已安装的版本没有解除褶边算子"
     assert bpy.ops.meshgen.add_shell(segments_per_turn=12, ring_segments=8) == {'FINISHED'}
     obj = bpy.context.view_layer.objects.active
     before_live = len(obj.data.vertices)
