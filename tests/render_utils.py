@@ -1,6 +1,6 @@
-"""裙子预览渲染的公共部分：场景设置、相机取景、线框化、输出。
+"""预览渲染的公共部分：场景设置、相机取景、线框化、输出。
 
-供 render_skirt.py 与 render_skirt_grid.py 共用，本身不执行渲染。
+供各 render_*.py 脚本共用，本身不执行渲染。
 """
 
 import math
@@ -44,6 +44,23 @@ def add_skirt(kw, x=0.0, y=0.0):
     obj = bpy.context.view_layer.objects.active
     obj.location = (x, y, 0.0)
     obj.color = SKIN
+    return obj
+
+
+def add_shell(kw, x=0.0, y=0.0, size=None):
+    """生成海螺。给了 size 时把包围盒最大边缩放到该尺寸，并把最低点落到 z=0。
+
+    不同参数的海螺尺寸差别很大，并排对比时需要统一大小。
+    """
+    res = bpy.ops.meshgen.add_shell(**kw)
+    assert res == {'FINISHED'}
+    obj = bpy.context.view_layer.objects.active
+    obj.color = SKIN
+    co = [v.co for v in obj.data.vertices]
+    if size is not None:
+        ext = max(max(c[i] for c in co) - min(c[i] for c in co) for i in range(3))
+        obj.scale = (size / ext,) * 3
+    obj.location = (x, y, -min(c.z for c in co) * obj.scale[0])
     return obj
 
 

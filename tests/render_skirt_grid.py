@@ -10,7 +10,7 @@ WS = r"D:\DEEPSEEK\网格生成器"
 sys.path.insert(0, WS)
 sys.path.insert(0, WS + r"\tests")
 
-import skirt_render_utils as u  # noqa: E402
+import render_utils as u  # noqa: E402
 
 VARIANTS = [
     dict(),

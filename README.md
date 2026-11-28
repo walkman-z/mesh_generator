@@ -24,20 +24,27 @@ Blender 中 `Edit > Preferences > Add-ons > 右上角 ▼ > Install from Disk...
 
 `View3D > Add > Mesh > 海螺/贝壳`
 
-| 参数 | 含义 |
-| --- | --- |
-| 基准半径 | 螺线初始（尖端）尺度 |
-| 每圈增长率 | 每整圈半径放大倍数，控制贝壳张开速度 |
-| 圈数 | 螺旋圈数 |
-| 轴向螺距 | 高度增长系数（相邻圈重叠程度） |
-| 壳体厚度比 | 截面半径/脊线半径；过大相邻圈相交 |
-| 截面形状 | 圆形 / 椭圆 / 螺口（内侧收窄） |
-| 开口倾角 | 截面绕径向倾角，控制螺口朝向 |
-| 每圈扭转 | 生成曲线每圈扭转角 |
-| 剖面 | 光滑 / 正弦肋（幅度、每圈条数） |
-| 封口 | 封闭螺口（实体化） |
+壳尖朝上、体螺层在底、底面落在 z = 0。壳形主要由三个量决定：每圈增长率、
+截面高宽比、螺环叠压率；壳体厚度比和轴向螺距默认（设为 0）由它们自动求出，
+让相邻螺环既在径向上嵌合、又在竖直方向上下一圈搭在上一圈顶面，不会漏缝。
+这三个量是耦合的，手动各调各的基本凑不出壳形。
 
-预设按钮（面板顶部一行）：**蝾螺 / 芋螺 / 蛾螺 / 蜗牛**。
+| 组 | 参数 | 含义 |
+| --- | --- | --- |
+| 螺旋 | 基准半径 | 螺口处脊线的半径 |
+| | 每圈增长率 | 每整圈半径放大的倍数；越接近 1 螺层越多、螺塔越细长 |
+| | 圈数 | 螺旋圈数（尖端另多绕 3 圈用于收口） |
+| 螺环 | 螺环叠压率 | 下一圈内缘压进上一圈顶面的深度；0 时螺塔最高，接近 1 为平面螺 |
+| | 截面高宽比 | 截面竖直半轴与径向半轴之比；大于 1 时螺环竖长，螺塔更高 |
+| | 轴向螺距 | 高度与半径之比；0 为自动 |
+| | 壳体厚度比 | 截面径向半轴与脊线半径之比；0 为自动 |
+| 截面 | 截面形状 | 圆形 / 椭圆 / 螺口（内侧收窄） |
+| | 开口倾角 | 截面绕径向的倾角，控制螺口朝向 |
+| | 每圈扭转 | 生成曲线每圈扭转角 |
+| 表面 | 剖面 | 光滑 / 正弦肋（幅度、每圈条数） |
+| | 封口 | 封闭螺口，得到闭合的网格 |
+
+预设按钮（面板顶部一行）：**蝾螺 / 芋螺 / 蛾螺 / 蜗牛 / 鹦鹉螺**。
 
 ## 褶边裙子
 
@@ -83,35 +90,41 @@ export BLENDER_USER_SCRIPTS="D:/DEEPSEEK/网格生成器/.blender_test/scripts" 
 BLENDER="D:/SOFTWEAR/blender-5.2-stock/blender.exe"
 run() { "$BLENDER" --background --factory-startup --python "$@"; }
 
-run tests/smoke_test.py          # 海螺：注册/拓扑/NaN/极端参数
+run tests/smoke_test.py          # 海螺：自动贴合公式、不漏缝不变量、朝向、拓扑、预设
 run tests/geometry_check.py      # 海螺：法线朝向、流形边、尖端收口
 run tests/skirt_smoke_test.py    # 裙子：过渡带拓扑、朝向一致性、边界边、采样规则
 run tests/render_preview.py      # 海螺预览图 -> renders/shell_*.png
 run tests/render_skirt.py        # 裙子预览图 -> renders/skirt_*.png
-run tests/render_skirt_grid.py   # 调参对比图（改脚本里的 VARIANTS）
+run tests/render_shell_grid.py   # 调参对比图（海螺预设一览）
+run tests/render_skirt_grid.py   # 调参对比图（裙子，改脚本里的 VARIANTS）
 ```
+
+预览图要亲眼看过才算数。拓扑和计数类的测试发现不了“不像海螺”这种问题，
+上面两个生成器的默认值都吃过这个亏。
 
 ## 结构
 
 ```
 mesh_generator/
   __init__.py          # 注册入口（bl_info）
-  shell_math.py        # 海螺数学层（不依赖 bpy）
+  shell_math.py        # 海螺数学层：对数螺线、螺环自动贴合（不依赖 bpy）
   shell_generator.py   # 海螺算子与属性
-  presets.py           # 4 个贝壳预设
+  presets.py           # 5 个贝壳预设
   ruffle_math.py       # 褶边裙子数学层：环堆叠、2:1 过渡带、周期偏移（不依赖 bpy）
   skirt_generator.py   # 褶边裙子算子与属性
   skirt_presets.py     # 4 个褶边预设
   ui.py                # Add > Mesh 菜单挂载
 tests/
-  smoke_test.py        geometry_check.py      render_preview.py
-  skirt_smoke_test.py  render_skirt.py        render_skirt_grid.py
-  skirt_render_utils.py                       pixel_check.py
+  smoke_test.py        geometry_check.py      skirt_smoke_test.py
+  render_preview.py    render_skirt.py        run_tests.sh
+  render_utils.py      render_shell_grid.py   render_skirt_grid.py
+  pixel_check.py       # 读不了图时的降级检查
 ```
 
 数学模型：
 
-- 海螺：Fowler/Meinhardt/Prusinkiewicz《The Algorithmic Beauty of Seashells》，
-  对数螺脊线 `R(θ)=a(e^{bθ}−1)`，沿脊线在过轴线平面内扫掠生成曲线。
+- 海螺：Fowler/Meinhardt/Prusinkiewicz《The Algorithmic Beauty of Seashells》。
+  脊线是纯对数螺线 `R(u) = a·g^u`（u 以圈计，螺口在 u = 0），高度与半径成正比；
+  生成曲线在过轴线的平面内沿脊线扫掠。
 - 裙子：`P(u, v) = S(u) + 轮廓(v) + N̂ · Σ A_i(v)·cos(2π·N_i·u + φ_i)`，
   `u` 为环向参数，`v` 从缝线 0 到自由边 1，`N̂` 为褶边面法向。
