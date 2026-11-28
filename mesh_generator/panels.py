@@ -59,9 +59,11 @@ def draw_frill(layout, context, obj):
         return
 
     try:
-        n_loop = len(json.loads(settings.loop_data)["indices"])
+        data = json.loads(settings.loop_data)
+        n_loop = len(data["indices"])
+        closed = data.get("closed", True)
     except (AttributeError, ValueError, KeyError):
-        layout.label(text="环记录缺失：请解除后重新生成", icon='ERROR')
+        layout.label(text="边界记录缺失：请解除后重新生成", icon='ERROR')
         return
 
     row = layout.row(align=True)
@@ -70,7 +72,7 @@ def draw_frill(layout, context, obj):
         op.kind = frill_generator.KIND
         op.preset = key
     body = layout.column()
-    frill_generator.draw_params(body, settings, n_loop)
+    frill_generator.draw_params(body, settings, n_loop, closed)
 
     if settings.rebuild_error:
         layout.label(text=settings.rebuild_error, icon='ERROR')

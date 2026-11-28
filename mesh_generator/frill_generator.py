@@ -42,7 +42,7 @@ def frill_props(update=None):
                         "缝线处固定沿原网格的面延伸方向", **options),
         'levels': IntProperty(
             name="细分级数", default=_D.levels, min=1, max=5,
-            description="褶边顶点数逐级翻倍的次数；周期数的上限随它变", **options),
+            description="逐级加密的次数；每级把点数乘以下面的细分倍数", **options),
         'rows_per_level': IntProperty(
             name="每级行数", default=_D.rows_per_level, min=1, soft_max=16, **options),
         'row_bias': FloatProperty(
@@ -51,10 +51,14 @@ def frill_props(update=None):
         'transition': EnumProperty(
             name="过渡带",
             items=[
-                (TRANSITION_QUAD, "全四边", "全部为四边形；环点数须为偶数"),
-                (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边"),
+                (TRANSITION_QUAD, "全四边", "全部为四边形；要求倍数为 2、环点数为偶数"),
+                (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边；"
+                                                 "支持 2~6 倍细分"),
             ],
             default=_D.transition, **options),
+        'subdiv': IntProperty(
+            name="细分倍数", default=_D.subdiv, min=2, max=6,
+            description="每级把点数乘几倍。全四边只能用 2 倍；三角 + 四边可到 6 倍", **options),
         'waves_big': IntProperty(
             name="大周期数", default=_D.waves_big, min=1,
             description="大波一圈的数量，任何整数都有效，最多到环点数", **options),
@@ -111,54 +115,74 @@ def _internal_props():
 
 
 def read_boundary_loop(context):
-    """读编辑模式下选中的边界循环边。
+    """读编辑模式下选中的边界边。
 
-    返回 (ok, 环顶点索引列表, 环顶点坐标列表, 每点相邻面法向列表, 提示文字)。
-    校验：选中的边必须都是边界边；沿边界走必须闭合成一圈；点数 >= MIN_LOOP。
+    支持两种选择：
+    - 一整圈闭合的边界循环边（Alt+点击开口边缘）；
+    - 一段连续的开链（不闭合也可以），褶边从链的两端自由结束。
+    返回 (ok, 顶点索引列表, 坐标列表, 每点相邻面法向列表, closed, 提示文字)。
+    校验：选中的边必须都是边界边；必须连成一条链（不分支、不多段）；
+    点数 >= MIN_LOOP。
     """
     obj = context.edit_object
     if obj is None or obj.type != 'MESH':
-        return False, None, None, None, "请在网格物体的编辑模式下选中一圈边界循环边"
+        return False, None, None, None, False, "请在网格物体的编辑模式下选中边界边"
     me = obj.data
     bm = bmesh.from_edit_mesh(me)
     bm.edges.ensure_lookup_table()
     bm.verts.ensure_lookup_table()
     sel_edges = [e for e in bm.edges if e.select and e.is_boundary]
     if not sel_edges:
-        return False, None, None, None, "没有选中的边界边：请按住 Alt 点击开口边缘选中一圈循环边"
+        return False, None, None, None, False, \
+            "没有选中的边界边：请选中开口边缘（Alt+点击可选一整圈循环边）"
 
-    # 从任一选中边沿边界走，要求只经过选中边并回到起点
-    start_edge = sel_edges[0]
-    start_v = start_edge.verts[0]
-    chain_verts = [start_v, start_edge.verts[1]]
-    cur_edge = start_edge
-    cur_v = start_edge.verts[1]
-    used = {start_edge}
-    for _ in range(2 * len(sel_edges) + 4):
+    # 选中的边界边必须连成一条链：每个顶点最多连 2 条选中边，且全连通
+    deg = {}
+    for e in sel_edges:
+        for v in e.verts:
+            deg[v] = deg.get(v, 0) + 1
+    if any(d > 2 for d in deg.values()):
+        return False, None, None, None, False, \
+            "选中的边界边在某个顶点处分叉了，请只选一条连续的线"
+    ends = [v for v, d in deg.items() if d == 1]
+    if len(ends) == 0:
+        closed = True
+        start = sel_edges[0].verts[0]
+    elif len(ends) == 2:
+        closed = False
+        start = ends[0]
+    else:
+        return False, None, None, None, False, \
+            "选中的边没有连成一条线（可能是几段分开的边），请选连续的一条"
+
+    # 从一端（或闭合时任一点）沿选中边走出顶点顺序
+    chain_verts = [start]
+    cur_v = start
+    prev_v = None
+    used = set()
+    while True:
         nxt = None
         for e in cur_v.link_edges:
             if e.is_boundary and e.select and e not in used:
                 nxt = e
                 break
         if nxt is None:
-            if cur_v == start_v and len(chain_verts) > 2:
-                break                      # 闭合
-            return False, None, None, None, "选中的边界边没有闭合成一圈（或路径断开）"
+            break
         used.add(nxt)
-        cur_v = nxt.verts[0] if nxt.verts[1] is cur_v else nxt.verts[1]
-        if cur_v == start_v:
-            break                          # 闭合
+        prev_v, cur_v = cur_v, (nxt.verts[0] if nxt.verts[1] is cur_v else nxt.verts[1])
+        if cur_v is start:
+            break                      # 闭合，回到起点
         chain_verts.append(cur_v)
-        cur_edge = nxt
-    if cur_v != start_v or len(used) != len(sel_edges):
-        return False, None, None, None, "选中的边界边不止一圈，或围不成完整一圈"
+    if len(used) != len(sel_edges):
+        return False, None, None, None, False, \
+            "选中的边界边有断开的部分，请选连续的一条线"
 
     n = len(chain_verts)
     if n < MIN_LOOP:
-        return False, None, None, None, f"环只有 {n} 个顶点，至少需要 {MIN_LOOP}"
+        return False, None, None, None, False, f"这条线只有 {n} 个顶点，至少需要 {MIN_LOOP}"
 
-    # 校正环的遍历方向：上面是从任意一条选中边出发走的，顺/逆取决于 Blender
-    # 内部的边顺序，两次可能不同。方向错了，生成出来的褶边整片法线会翻转。
+    # 校正遍历方向：上面是从任意一端出发走的，顺/逆取决于 Blender 内部的边顺序，
+    # 两次可能不同。方向错了，生成出来的褶边整片法线会翻转。
     # 判据：边界边只有一个相邻面；褶边焊接面会沿 c1→c 走这条边，所以原网格面
     # 必须沿 c→c1 走，二者才反向（相邻面绕向相反才是一致的）。
     v0, v1 = chain_verts[0], chain_verts[1]
@@ -168,7 +192,7 @@ def read_boundary_loop(context):
         forward = any(order[i] is v0 and order[(i + 1) % len(order)] is v1
                       for i in range(len(order)))
         if not forward:
-            chain_verts.reverse()      # 反向后每条环边都与原网格面反向
+            chain_verts.reverse()      # 反向后每条边界边都与原网格面反向
 
     points = [tuple(v.co) for v in chain_verts]
     normals = []
@@ -177,7 +201,7 @@ def read_boundary_loop(context):
         normals.append(ns or [(0.0, 0.0, 1.0)])
     bm.verts.ensure_lookup_table()
     indices = [v.index for v in chain_verts]
-    return True, indices, points, normals, ""
+    return True, indices, points, normals, closed, ""
 
 
 def _loop_of(obj, settings):
@@ -197,6 +221,7 @@ def _loop_of(obj, settings):
     except (AttributeError, ValueError):
         return None, None, None, "环记录缺失，请解除关联后重新生成"
     indices, points = data["indices"], data["points"]
+    closed = data.get("closed", True)      # 旧记录没有这个字段：那时只能闭合环
     me = obj.data
 
     in_edit = obj.mode == 'EDIT'
@@ -223,8 +248,8 @@ def _loop_of(obj, settings):
         normals.append(ns or [(0.0, 0.0, 1.0)])
     if not in_edit:
         bm.free()
-    tangents, drops = loop_frames(points, normals)
-    return BoundaryLoop(points, tangents, drops), seam, normals, ""
+    tangents, drops = loop_frames(points, normals, closed=closed)
+    return BoundaryLoop(points, tangents, drops, closed=closed), seam, normals, ""
 
 
 def delete_frill_geometry(obj, settings):
@@ -328,13 +353,19 @@ def regenerate(obj):
         setattr(params, name, getattr(settings, name))
 
     n_loop = len(loop)
-    total = frill_math.count_new_vertices(params, n_loop)
+    closed = getattr(loop, 'closed', True)
+    total = frill_math.count_new_vertices(params, n_loop, closed)
     if total > VERTEX_LIMIT:
         settings.rebuild_error = f"新增顶点数约 {total:,}，超过上限 {VERTEX_LIMIT:,}，没有重挂"
         return False
 
+    # 周期数上限随细分倍数变：先在参数对象上算（settings 里存的是用户填的值）
+    params.waves_big = max(1, min(int(params.waves_big), n_loop))
+    params.waves_small = min(max(0, int(params.waves_small)), 2 * n_loop)
+    ratio = frill_math.effective_ratio(params, closed)
+    big_max, small_max = frill_math.wave_limits(n_loop, ratio)
+
     # 压回周期数：必须挂在 suspended 里，否则这次赋值又会触发 _changed 递归
-    big_max, small_max = frill_math.wave_limits(n_loop)
     with live.suspended():
         if int(settings.waves_big) != min(int(settings.waves_big), big_max):
             settings.waves_big = min(int(settings.waves_big), big_max)
@@ -464,13 +495,13 @@ class MESHGEN_OT_add_frill(Operator):
                 return {'CANCELLED'}
             self.report({'INFO'}, "已清理网格里上次残留的褶边几何")
 
-        # 读环必须放在清理之后：清理会删面删点，之前记下的顶点索引就失效了
-        ok, indices, points, normals, error = read_boundary_loop(context)
+        # 读边界必须放在清理之后：清理会删面删点，之前记下的顶点索引就失效了
+        ok, indices, points, normals, closed, error = read_boundary_loop(context)
         if not ok:
             self.report({'ERROR'}, error)
             return {'CANCELLED'}
 
-        # 把算子参数存到物体上并记录环。同时记下原网格全部顶点的坐标：
+        # 把算子参数存到物体上并记录边界。同时记下原网格全部顶点的坐标：
         # 重挂时靠“坐标是否属于原网格”判别要删的褶边，不依赖顶点索引
         # （编辑模式 bmesh 索引随取用重排，索引快照不可靠）。
         import bmesh as _bmesh
@@ -481,7 +512,7 @@ class MESHGEN_OT_add_frill(Operator):
             setattr(settings, name, getattr(self, name))
         settings.vertex_base = len(bm.verts)
         settings.loop_data = json.dumps({"indices": indices, "points": points,
-                                         "orig": orig})
+                                         "closed": closed, "orig": orig})
         settings.is_generated = True
 
         if not regenerate(obj):
@@ -492,8 +523,9 @@ class MESHGEN_OT_add_frill(Operator):
             return {'CANCELLED'}
 
         ms = (time.perf_counter() - t0) * 1000
-        self.report({'INFO'}, f"褶边已焊接到选中的循环边：{len(indices)} 个环顶点，耗时 {ms:.0f} ms；"
-                              f"N 面板里可实时调参")
+        kind = "循环边" if closed else "连续边（两端自由）"
+        self.report({'INFO'}, f"褶边已焊接到选中的{kind}：{len(indices)} 个端点，"
+                              f"耗时 {ms:.0f} ms；N 面板里可实时调参")
         return {'FINISHED'}
 
 
@@ -507,8 +539,8 @@ class FrillSettings(PropertyGroup):
     __annotations__ = {**frill_props(update=_changed), **_internal_props()}
 
 
-def draw_params(layout, s, n_loop):
-    """参数控件。n_loop 是环点数，用于显示周期上限。"""
+def draw_params(layout, s, n_loop, closed=True):
+    """参数控件。n_loop 是边界点数，用于显示周期上限。"""
     layout.label(text="褶边", icon='MOD_SIMPLEDEFORM')
     layout.prop(s, "ruffle_width")
     layout.prop(s, "flare_edge")
@@ -517,9 +549,18 @@ def draw_params(layout, s, n_loop):
     row.prop(s, "rows_per_level")
     layout.prop(s, "row_bias")
     layout.prop(s, "transition")
-    if s.transition == TRANSITION_QUAD and n_loop % 2:
-        layout.label(text=f"环点数 {n_loop} 是奇数，全四边需要偶数，这圈只能退回三角 + 四边",
-                     icon='INFO')
+    if closed:
+        layout.prop(s, "subdiv")
+        style = frill_math.effective_style(s, closed)
+        ratio = frill_math.effective_ratio(s, closed)
+        if style == TRANSITION_QUAD and int(s.subdiv) > 2:
+            layout.label(text="全四边只能用 2 倍；用 3 倍以上请选「三角 + 四边」", icon='INFO')
+        elif style == TRANSITION_QUAD and n_loop % 2:
+            layout.label(text=f"边界有 {n_loop} 个点（奇数），全四边需要偶数，"
+                              f"实际按三角 + 四边生成", icon='INFO')
+    else:
+        layout.label(text="开口链：两端自由，过渡带固定为三角 + 四边", icon='INFO')
+        layout.prop(s, "subdiv")
 
     layout.separator()
     layout.label(text="波浪", icon='RNDCURVE')
@@ -537,9 +578,10 @@ def draw_params(layout, s, n_loop):
         layout.prop(s, "phase_small")
         if s.levels < 2:
             layout.label(text="小波只出现在第二次细分之后，请把细分级数调到 2 以上", icon='INFO')
-    big_max, small_max = frill_math.wave_limits(n_loop)
-    layout.label(text="上限：大周期 {}，小周期 {}（环点数与其 2 倍）".format(big_max, small_max),
-                 icon='INFO')
+    ratio = frill_math.effective_ratio(s, closed)
+    big_max, small_max = frill_math.wave_limits(n_loop, ratio)
+    layout.label(text="上限：大周期 {}，小周期 {}（每级 {} 倍细分）".format(
+        big_max, small_max, ratio), icon='INFO')
     row = layout.row(align=True)
     row.prop(s, "jitter")
     if s.jitter > 0.0:

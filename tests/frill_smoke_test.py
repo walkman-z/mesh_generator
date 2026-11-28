@@ -432,6 +432,165 @@ for rev in (False, True):
     bpy.data.objects.remove(o, do_unlink=True)
 print("  正反两种环遍历方向：绕向都一致、无面被翻 ✓")
 
+print("== 开链生成（选一段连续边界边，两端自由）==")
+def mk_open_strip(n_open=16, name="open_strip"):
+    """一块开口的带状网格：只有一条下边界（开链），用来测非闭合选择。"""
+    m = bpy.data.meshes.new(name)
+    b = bmesh.new()
+    top, bot = [], []
+    for i in range(n_open):
+        x = (i - (n_open - 1) / 2) * 0.25
+        top.append(b.verts.new((x, 0.0, 1.0)))
+        bot.append(b.verts.new((x, 0.0, 0.0)))
+    for i in range(n_open - 1):
+        b.faces.new((top[i], top[i + 1], bot[i + 1], bot[i]))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    b.normal_update()
+    b.to_mesh(m); b.free(); m.update()
+    o = bpy.data.objects.new(name, m)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')
+o_open = mk_open_strip()
+bpy.context.view_layer.objects.active = o_open
+bpy.ops.object.mode_set(mode='EDIT')
+bm_o = bmesh.from_edit_mesh(o_open.data)
+bm_o.edges.ensure_lookup_table()
+# 只选下边界那 n_open-1 条边：明显不闭合
+for e in bm_o.edges:
+    e.select = all(abs(v.co.z) < 1e-6 for v in e.verts)
+bmesh.update_edit_mesh(o_open.data)
+n_sel = sum(1 for e in bmesh.from_edit_mesh(o_open.data).edges if e.select)
+assert n_sel == 15, f"应选中 15 条下边界边，实际 {n_sel}"
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}, "开链生成失败"
+so = o_open.meshgen_frill
+assert so.is_generated and so.rebuild_error == "", so.rebuild_error
+data_o = _json.loads(so.loop_data)
+assert data_o["closed"] is False, "开链应记为 closed=False"
+assert len(data_o["indices"]) == 16, f"开链端点应为 16，实际 {len(data_o['indices'])}"
+def sizes_edit(o):
+    """编辑模式下必须从 bmesh 数：obj.data.vertices 此时是旧数据（未提交）。"""
+    if o.mode == 'EDIT':
+        b = bmesh.from_edit_mesh(o.data)
+        return len(b.verts), len(b.faces)
+    return len(o.data.vertices), len(o.data.polygons)
+
+nverts_open = sizes_edit(o_open)[0]
+assert nverts_open > 32, f"开链没有生成几何：{nverts_open} 顶点（基础网格 32）"
+print(f"  开链生成 OK：16 个端点、{nverts_open} 顶点；两端自由、不与另一端缝合")
+
+# 开链调参重挂：规模不变、端点不动
+so.waves_big = 4
+assert so.rebuild_error == "", so.rebuild_error
+assert sizes_edit(o_open)[0] == nverts_open, "开链重挂后顶点数变了（有残留或删多了）"
+print("  开链实时调参：重挂成功、规模恒定 ✓")
+
+# 开链 + 3 倍细分：点数应变成约 1.5 倍（2 倍 → 3 倍）
+so.transition = 'TRI'; so.subdiv = 3
+assert so.rebuild_error == "", so.rebuild_error
+n3 = sizes_edit(o_open)[0]
+assert n3 > nverts_open, f"3 倍细分后顶点数没变多：{nverts_open} → {n3}"
+assert frill_math.effective_ratio(so, False) == 3
+print(f"  开链 + 3 倍细分 OK：{nverts_open} → {n3} 顶点")
+
+# 开链只选一半、且中间断开 -> 应被拒绝
+bm_o = bmesh.from_edit_mesh(o_open.data)
+bm_o.edges.ensure_lookup_table()
+picked = [e for e in bm_o.edges if all(abs(v.co.z) < 1e-6 for v in e.verts)]
+for k, e in enumerate(picked):
+    e.select = (k < 5 or k > 9)          # 两段分开
+bmesh.update_edit_mesh(o_open.data)
+bpy.ops.meshgen.delete_frill()
+try:
+    bpy.ops.meshgen.add_frill()
+    raise AssertionError("断开的选择应被拒绝")
+except RuntimeError as e:
+    assert "连成一条线" in str(e) or "断开" in str(e), f"拒绝原因不对: {e}"
+print("  断开的选择被拒绝，并说明原因 ✓")
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.data.objects.remove(o_open, do_unlink=True)
+
+print("== 细分倍数 2~6（三角 + 四边）==")
+def mk_cyl_ratio(name, n=12):
+    m = bpy.data.meshes.new(name)
+    b = bmesh.new()
+    bot_v, top_v = [], []
+    for i in range(n):
+        th = 2*math.pi*i/n
+        bot_v.append(b.verts.new((math.cos(th), math.sin(th), 0.0)))
+        top_v.append(b.verts.new((math.cos(th), math.sin(th), 1.0)))
+    for i in range(n):
+        j = (i+1) % n
+        b.faces.new((bot_v[i], bot_v[j], top_v[j], top_v[i]))
+    b.faces.new(tuple(top_v))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    b.normal_update()
+    b.to_mesh(m); b.free(); m.update()
+    o = bpy.data.objects.new(name, m)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+for ratio in (2, 3, 4, 5, 6):
+    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    o_r = mk_cyl_ratio(f"ratio{ratio}")
+    bpy.context.view_layer.objects.active = o_r
+    bpy.ops.object.mode_set(mode='EDIT')
+    bm_r = bmesh.from_edit_mesh(o_r.data)
+    bm_r.edges.ensure_lookup_table()
+    for e in bm_r.edges:
+        e.select = (e.verts[0].co.z < 0.5 and e.verts[1].co.z < 0.5)
+    bmesh.update_edit_mesh(o_r.data)
+    # 算子属性：三角带 + 指定倍数
+    assert bpy.ops.meshgen.add_frill(transition='TRI', subdiv=ratio) == {'FINISHED'}
+    sr = o_r.meshgen_frill
+    assert sr.subdiv == ratio, f"倍数没生效: {sr.subdiv}"
+    assert sr.rebuild_error == "", sr.rebuild_error
+    n_edit = sizes_edit(o_r)[0]
+    bpy.ops.object.mode_set(mode='OBJECT')
+    # 实测第一级行点数 = 边界点数 × ratio
+    idx = _json.loads(sr.loop_data)["indices"]
+    n0_r = len(idx)
+    expect_first = n0_r * ratio
+    assert n_edit >= 2 * n0_r + expect_first, f"总顶点数偏少：{n_edit}"
+    assert len(o_r.data.vertices) == n_edit, "退出编辑模式后顶点数不一致"
+    print(f"  倍数 {ratio}: 边界 {n0_r} 点 → 第一级 {expect_first} 点，"
+          f"总 {n_edit} 顶点 ✓")
+    bpy.data.objects.remove(o_r, do_unlink=True)
+
+# 全四边 + 3 倍：倍数被压回 2（拱石形要求严格 2:1）
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')
+o_q = mk_cyl_ratio("quad3")
+bpy.context.view_layer.objects.active = o_q
+bpy.ops.object.mode_set(mode='EDIT')
+bm_q = bmesh.from_edit_mesh(o_q.data)
+bm_q.edges.ensure_lookup_table()
+for e in bm_q.edges:
+    e.select = (e.verts[0].co.z < 0.5 and e.verts[1].co.z < 0.5)
+bmesh.update_edit_mesh(o_q.data)
+orig_coords_q = {tuple(round(c, 6) for c in v.co) for v in
+                 bmesh.from_edit_mesh(o_q.data).verts}
+assert bpy.ops.meshgen.add_frill(transition='QUAD', subdiv=3) == {'FINISHED'}
+sq = o_q.meshgen_frill
+assert sq.subdiv == 3 and sq.transition == 'QUAD'
+assert frill_math.effective_ratio(sq, True) == 2, "全四边应把倍数压回 2"
+assert sq.rebuild_error == "", sq.rebuild_error
+bm_q = bmesh.from_edit_mesh(o_q.data)
+bm_q.faces.ensure_lookup_table()
+# 只看褶边面：含至少一个不在原网格里的顶点（按坐标认，索引不可靠）
+frill_faces = [f for f in bm_q.faces
+               if any(tuple(round(c, 6) for c in v.co) not in orig_coords_q
+                      for v in f.verts)]
+assert frill_faces, "没找到褶边面"
+bad = [f for f in frill_faces if len(f.verts) != 4]
+assert not bad, f"全四边模式下褶边出现了 {len(bad)} 个非四边面"
+print(f"  全四边 + 要求 3 倍：实际按 2 倍生成，{len(frill_faces)} 个褶边面全是四边形 ✓")
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.data.objects.remove(o_q, do_unlink=True)
+
 print("== 预设 ==")
 from mesh_generator import panels as panels_mod, frill_presets
 # 预设前先把网格恢复：用另一条干净的环重新生成

@@ -165,20 +165,26 @@ class _Wave:
         return v
 
 
-def _quad_band(faces, upper, lower, n):
-    """两个同为 n 个顶点的环之间的 n 个四边形（法线朝外）。"""
-    for i in range(n):
+def _quad_band(faces, upper, lower, n, closed=True):
+    """两个同为 n 个顶点的行之间的 n 个四边形（法线朝外）。
+
+    closed=False 时是开链：只有 n-1 条边，首尾不接。
+    """
+    last = n if closed else n - 1
+    for i in range(last):
         j = (i + 1) % n
         faces.append((upper + i, lower + i, lower + j, upper + j))
 
 
-def _transition_band(faces, upper, lower, n, style):
-    """粗环 upper（n 个顶点）到细环 lower（2n 个顶点）的 2:1 过渡带。
+def _transition_band(faces, upper, lower, n, style, ratio=2, closed=True):
+    """粗行 upper（n 个顶点）到细行 lower（n·ratio 个顶点）的过渡带。
 
-    细环偶数号顶点与粗环顶点同相位（u = i/n），奇数号是新增的中点。
+    细行第 i·ratio 号顶点与粗行第 i 号顶点同相位。
+    ratio=2 时是全四边的拱石形（要求点数偶数、闭合）；其余情况（ratio 更高、
+    点数奇数、或开链）都用“扇面式”：每个粗顶点下 ratio−1 个三角 + 1 个四边。
     """
-    m = 2 * n
-    if style == TRANSITION_QUAD and n % 2 == 0:
+    m = n * ratio
+    if ratio == 2 and style == TRANSITION_QUAD and n % 2 == 0 and closed:
         # 每一对粗环顶点分配 4 个细环顶点：偶数号粗环顶点下方是拱石形
         # 四边形（两条斜边），奇数号下方是竖直边，中间夹两个梯形。
         for k in range(n // 2):
@@ -186,17 +192,20 @@ def _transition_band(faces, upper, lower, n, style):
             c1 = c0 + 1
             c2 = upper + (2 * k + 2) % n
             a = 4 * k
-            faces.append((c0, lower + (a - 1) % m, lower + a, lower + (a + 1) % m))
-            faces.append((c0, lower + (a + 1) % m, lower + (a + 2) % m, c1))
-            faces.append((c1, lower + (a + 2) % m, lower + (a + 3) % m, c2))
+            f = lambda t, a=a: lower + (a + t) % m
+            faces.append((c0, f(-1), f(0), f(1)))
+            faces.append((c0, f(1), f(2), c1))
+            faces.append((c1, f(2), f(3), c2))
     else:
-        for i in range(n):
+        last = n if closed else n - 1
+        for i in range(last):
             c = upper + i
             c1 = upper + (i + 1) % n
-            f0, f1 = lower + 2 * i, lower + 2 * i + 1
-            f2 = lower + (2 * i + 2) % m
-            faces.append((c, f0, f1))
-            faces.append((c, f1, f2, c1))
+            base = i * ratio
+            f = lambda t, base=base: lower + (base + t) % m
+            for t in range(ratio - 1):
+                faces.append((c, f(t), f(t + 1)))
+            faces.append((c, f(ratio - 1), f(ratio), c1))
 
 
 def _add_circle_ring(verts, n, radius, z):

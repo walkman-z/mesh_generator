@@ -314,27 +314,62 @@ def main():
         legal = {p.identifier for p in cube.meshgen_frill.bl_rna.properties} - {"rna_type", "name"}
         props = set(trace.props())
         assert props <= legal, f"褶边参数引用了不存在的属性: {sorted(props - legal)}"
-        note = "上限：大周期 8，小周期 16（环点数与其 2 倍）"
+        note = "上限：大周期 8，小周期 16（每级 2 倍细分）"
         assert note in trace.labels(), f"应显示周期上限: {trace.labels()}"
-        # 8 点环是偶数：选了全四边就不该出现“只能退回三角”的提示
+        # 8 点环是偶数：选了全四边就不该出现“只能按三角+四边生成”的提示
         odd_hint = [t for t in trace.labels() if "全四边需要偶数" in t]
         assert not odd_hint, f"偶数环不该提示退回三角: {odd_hint}"
         print(f"  N 面板 [编辑模式 · 有关联] OK  参数 {len(props)} 项，预设 {len(want)} 个")
     finally:
         cube.meshgen_frill.is_generated = False
         cube.meshgen_frill.loop_data = ""
+        cube.meshgen_frill.subdiv = 2
+        cube.meshgen_frill.transition = 'QUAD'
 
-    # 奇数环点数 + 全四边：必须提示只能退回三角 + 四边（新分支，面板排版无人目检）
+    # 奇数边界点数 + 全四边：必须提示只能按三角 + 四边生成
     cube.meshgen_frill.is_generated = True
     cube.meshgen_frill.transition = 'QUAD'
     cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 8)),
                                                "points": [[0, 0, 0]] * 7})
     try:
         trace = draw_sidebar(cube, mode='EDIT_MESH')
-        validate(trace, "普通网格 · 编辑模式 · 奇数环", valid_icons)
+        validate(trace, "普通网格 · 编辑模式 · 奇数边界", valid_icons)
         hint = [t for t in trace.labels() if "全四边需要偶数" in t]
-        assert hint, f"奇数环 + 全四边应给出提示: {trace.labels()}"
-        print(f"  N 面板 [奇数环 + 全四边] OK  提示：{hint[0]}")
+        assert hint, f"奇数边界 + 全四边应给出提示: {trace.labels()}"
+        print(f"  N 面板 [奇数边界 + 全四边] OK  提示：{hint[0]}")
+    finally:
+        cube.meshgen_frill.is_generated = False
+        cube.meshgen_frill.loop_data = ""
+        cube.meshgen_frill.transition = 'QUAD'
+
+    # 全四边 + 细分倍数 > 2：提示全四边只能用 2 倍
+    cube.meshgen_frill.is_generated = True
+    cube.meshgen_frill.transition = 'QUAD'
+    cube.meshgen_frill.subdiv = 4
+    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 9)),
+                                               "points": [[0, 0, 0]] * 8})
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        validate(trace, "普通网格 · 编辑模式 · 倍数冲突", valid_icons)
+        hint = [t for t in trace.labels() if "全四边只能用 2 倍" in t]
+        assert hint, f"全四边 + 4 倍应提示只能用 2 倍: {trace.labels()}"
+        print(f"  N 面板 [全四边 + 4 倍] OK  提示：{hint[0]}")
+    finally:
+        cube.meshgen_frill.is_generated = False
+        cube.meshgen_frill.loop_data = ""
+        cube.meshgen_frill.subdiv = 2
+
+    # 开链：不显示全四边选项带来的误导，提示两端自由
+    cube.meshgen_frill.is_generated = True
+    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 9)),
+                                               "points": [[0, 0, 0]] * 8,
+                                               "closed": False})
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        validate(trace, "普通网格 · 编辑模式 · 开链", valid_icons)
+        hint = [t for t in trace.labels() if "两端自由" in t]
+        assert hint, f"开链应提示两端自由: {trace.labels()}"
+        print(f"  N 面板 [开链] OK  提示：{hint[0]}")
     finally:
         cube.meshgen_frill.is_generated = False
         cube.meshgen_frill.loop_data = ""
