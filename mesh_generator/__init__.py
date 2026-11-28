@@ -24,6 +24,7 @@ import bpy
 
 from . import shell_generator
 from . import skirt_generator
+from . import frill_generator
 from . import panels
 from . import ui
 
@@ -31,6 +32,7 @@ from . import ui
 def register():
     shell_generator.register()
     skirt_generator.register()
+    frill_generator.register()
     panels.register()
     ui.register()
 
@@ -38,5 +40,6 @@ def register():
 def unregister():
     ui.unregister()
     panels.unregister()
+    frill_generator.unregister()
     skirt_generator.unregister()
     shell_generator.unregister()

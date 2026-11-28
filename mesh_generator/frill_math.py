@@ -1,0 +1,259 @@
+"""边界褶边的数学层：任意闭合环上的焊接式褶边，不依赖 bpy，纯计算。
+
+与 ruffle_math（整条裙子）共用波浪规则：大波沿褶边面法向，小波沿面内坡向，
+二者垂直；小波只落在第 2 级起的环上。区别在于环从哪来：
+
+- 裙子的环是水平圆 CircleLoop，缝线角继承裙身；
+- 这里的环是任意边界循环边 BoundaryLoop：
+  * 环上参数按弧长均匀分布（点距不均时波浪依然均匀铺开）；
+  * 垂坠方向 H 取环顶点相邻面法向的平均（布料如果继续往下走的方向），
+    褶边在缝线处完全沿原面的延续方向（外张角固定为 0），再弯向自由边角度；
+  * 首圈顶点直接焊在环顶点上（seam_indices 引用原网格顶点，不产生新顶点），
+    所以新增顶点全部是褶边自己的——重挂时按“顶点索引 >= 生成时的网格顶点数”
+    判别并只删自己的面。
+"""
+
+import math
+from math import sin, cos, pi, radians
+
+from .ruffle_math import (_Wave, _quad_band, _transition_band, TRANSITION_QUAD,
+                           TRANSITION_TRI)
+
+
+class FrillParams:
+    """边界褶边的参数集合（纯数据，与算子属性一一对应）。"""
+
+    __slots__ = (
+        'ruffle_width', 'flare_edge',                    # 褶边
+        'levels', 'rows_per_level', 'row_bias', 'transition',
+        'waves_big', 'amp_big', 'phase_big', 'big_power',   # 波浪
+        'waves_small', 'amp_small', 'phase_small',
+        'jitter', 'seed',
+        'smooth_shade',
+    )
+
+    def __init__(self):
+        self.ruffle_width = 0.55     # 褶边宽度
+        self.flare_edge = 60.0       # 自由边外张角（度）；缝线处固定沿原面方向
+        self.levels = 2              # 细分级数
+        self.rows_per_level = 3      # 每级行数
+        self.row_bias = 1.2          # 行距偏向缝线
+        self.transition = TRANSITION_TRI
+
+        self.waves_big = 12          # 大周期：一圈的大波数
+        self.amp_big = 0.22          # 大波在自由边的幅度
+        self.phase_big = 0.0
+        self.big_power = 0.9
+        self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
+        self.amp_small = 0.04
+        self.phase_small = 0.0
+        self.jitter = 0.0
+        self.seed = 0
+
+        self.smooth_shade = True
+
+
+class BoundaryLoop:
+    """任意闭合边界环的采样器。
+
+    points / tangents / drops：环顶点位置、沿环的正向切向、垂坠方向（单位向量）。
+    弧长参数化：u = 累积弧长比例。sample(u) 返回 (S, T, H) 与 CircleLoop 相同；
+    sample_at(j) 返回第 j 个环顶点的 (S, T, H)，焊接首圈时用。
+    """
+
+    def __init__(self, points, tangents, drops):
+        self.points = points
+        self.tangents = tangents
+        self.drops = drops
+        n = len(points)
+        lengths = [math.dist(points[j], points[(j + 1) % n]) for j in range(n)]
+        total = sum(lengths) or 1.0
+        self._cum = [0.0] * n        # 环顶点 j 的累积弧长比例（0..1）
+        acc = 0.0
+        for j in range(n):
+            self._cum[j] = acc / total
+            acc += lengths[j]
+        self._n = n
+
+    def __len__(self):
+        return self._n
+
+    def sample_at(self, j):
+        return self.points[j], self.tangents[j], self.drops[j]
+
+    def sample(self, u):
+        u = u % 1.0
+        n, cum = self._n, self._cum
+        # 找 u 所在段：cum[j] <= u < cum[j+1]（末段闭合回 0）
+        j = 0
+        hi = n - 1
+        while j < hi:
+            mid = (j + hi + 1) // 2
+            if cum[mid] <= u:
+                j = mid
+            else:
+                hi = mid - 1
+        span = (cum[(j + 1) % n] - cum[j]) % 1.0
+        t = 0.0 if span <= 0.0 else (u - cum[j]) / span
+        p0, p1 = self.points[j], self.points[(j + 1) % n]
+        t0, t1 = self.tangents[j], self.tangents[(j + 1) % n]
+        h0, h1 = self.drops[j], self.drops[(j + 1) % n]
+        mix = lambda a, b: tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+        return mix(p0, p1), mix(t0, t1), mix(h0, h1)
+
+
+def _normalize(v):
+    length = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if length < 1e-12:
+        return (0.0, 0.0, -1.0)
+    return (v[0] / length, v[1] / length, v[2] / length)
+
+
+def loop_frames(points, face_normals, smooth_passes=3):
+    """从环顶点位置与相邻面法向算出采样器需要的切向和垂坠方向。
+
+    points：环顶点坐标（有序）。face_normals：每个环顶点相邻面的法向列表
+    （边界边只有一侧有面；多面共享顶点时全给出）。
+    返回 (tangents, drops)：
+    - tangents[j]：沿环正向的单位切向（相邻环点方向，中心差分平滑）；
+    - drops[j]：垂坠方向 = 面法向与切向都垂直的那个方向（±T̂×N̂），
+      全环统一取向：先按“与 -Z 点积之和更大”选定整体正负，再沿环平滑去抖。
+      （不能逐点按 z 分量判向：法向在环上翻转时逐点选择会让方向抖动。）
+    """
+    n = len(points)
+    tangents, normals_avg = [], []
+    for j in range(n):
+        prev_p, next_p = points[j - 1], points[(j + 1) % n]
+        tangents.append(_normalize(tuple(next_p[k] - prev_p[k] for k in range(3))))
+        faces = face_normals[j]
+        if faces:
+            normals_avg.append(_normalize(tuple(sum(fx[k] for fx in faces) / len(faces)
+                                                for k in range(3))))
+        else:
+            normals_avg.append((0.0, 0.0, 1.0))
+
+    # 垂坠候选：T̂ × N̂（与切向、法向都垂直）
+    drops = []
+    for j in range(n):
+        t, nrm = tangents[j], normals_avg[j]
+        drops.append((t[1] * nrm[2] - t[2] * nrm[1],
+                      t[2] * nrm[0] - t[0] * nrm[2],
+                      t[0] * nrm[1] - t[1] * nrm[0]))
+    # 全环统一取向：褶边往“离开物体”的方向长。用环质心判——每个环顶点相对
+    # 质心的方向近似“从物体指向外”，与 D 的点积之和为正的那个整体取向胜出。
+    # （水平环、法向朝 Z 时 D 落在 XY 平面内，按 z 分量判会退化，质心判据仍然成立。）
+    centroid = [sum(p[k] for p in points) / n for k in range(3)]
+    outward = sum((points[j][k] - centroid[k]) * drops[j][k]
+                  for j in range(n) for k in range(3))
+    if outward < 0.0:
+        drops = [(-d[0], -d[1], -d[2]) for d in drops]
+    for _ in range(smooth_passes):
+        smoothed = []
+        for j in range(n):
+            a, b, c = drops[j - 1], drops[j], drops[(j + 1) % n]
+            smoothed.append(_normalize(tuple(a[k] * 0.25 + b[k] * 0.5 + c[k] * 0.25
+                                             for k in range(3))))
+        drops = smoothed
+    return tangents, drops
+
+
+def build_frill(loop, p, seam_indices, vertex_base, rng, info):
+    """从环上长出一条焊接式褶边。
+
+    loop：BoundaryLoop。seam_indices[j]：环顶点 j 在最终网格里的顶点索引。
+    vertex_base：新增顶点编号的起始值（= 生成时网格顶点数）。
+    返回 (new_verts, faces)：new_verts 只含褶边自己新增的顶点（编号从
+    vertex_base 起），faces 引用 seam_indices 和这些新顶点。
+
+    波浪规则与 ruffle_math._add_frill 相同；缝线处外张角固定为 0
+    （沿原面的垂坠方向），这是“焊接在原网格上”的直接好处。
+    """
+    n0 = len(loop)
+    levels = max(1, int(p.levels))
+    per_level = max(1, int(p.rows_per_level))
+    total = levels * per_level
+
+    big = _Wave(max(1, min(int(p.waves_big), n0)), p.phase_big, p.jitter, rng)
+    small_count = min(max(0, int(p.waves_small)), 2 * n0)
+    small = (_Wave(small_count, p.phase_small, p.jitter, rng) if small_count > 0 else None)
+    if info is not None:
+        info['waves_big'] = big.count
+        info['waves_small'] = small.count if small else 0
+
+    beta1 = radians(p.flare_edge)   # beta0 = 0：缝线处沿原面方向
+    new_verts, faces = [], []
+    # 首圈就是环顶点本身（seam_indices，不新增顶点）；从第二圈起按级别翻倍放新顶点。
+    # rows[k] 是第 k 行的顶点在 faces 里的“编号起点”：k=0 时是 seam_indices 的
+    # 虚拟起点（faces 直接引用 seam_indices[i]），k>=1 时是 vertex_base + 已新增数。
+    row_base = [None] * (total + 1)
+    row_base[0] = 0                # 占位：首圈用 seam_indices[i]
+    row_count = [n0] * (total + 1)
+    row_count[0] = n0
+    q_h = q_o = 0.0
+    v_prev = 0.0
+    v_small = (per_level / total) ** p.row_bias
+
+    for k in range(1, total + 1):
+        v = (k / total) ** p.row_bias
+        level = (k - 1) // per_level + 1
+        n = n0 << level
+
+        beta_mid = beta1 * (v_prev + v) * 0.5
+        step = p.ruffle_width * (v - v_prev)
+        q_h += step * cos(beta_mid)
+        q_o += step * sin(beta_mid)
+        cb = cos(beta1 * v)
+        sb = sin(beta1 * v)
+
+        a_big = p.amp_big * (v ** p.big_power)
+        a_small = (p.amp_small * ((v - v_small) / (1.0 - v_small))
+                   if small and level >= 2 else 0.0)
+
+        row_base[k] = vertex_base + len(new_verts)
+        row_count[k] = n
+        for j in range(n):
+            s, t, h = loop.sample(j / n)
+            o = (h[1] * t[2] - h[2] * t[1],
+                 h[2] * t[0] - h[0] * t[2],
+                 h[0] * t[1] - h[1] * t[0])
+            d = a_big * big.value(j / n)
+            e = a_small * small.value(j / n) if small else 0.0
+            kh = q_h - sb * d + cb * e
+            ko = q_o + cb * d + sb * e
+            new_verts.append((s[0] + kh * h[0] + ko * o[0],
+                              s[1] + kh * h[1] + ko * o[1],
+                              s[2] + kh * h[2] + ko * o[2]))
+
+        # 行与行之间的面：上一行（k-1）的顶点编号解包
+        prev_base_k, prev_n = row_base[k - 1], row_count[k - 1]
+        if k == 1:
+            # 焊接：上一行就是环顶点（seam_indices），本行是新增的第一圈
+            for j in range(prev_n):
+                j2 = (j + 1) % prev_n
+                faces.append((seam_indices[j], row_base[1] + j2, row_base[1] + j))
+        elif n == prev_n:
+            _quad_band(faces, prev_base_k, row_base[k], n)
+        else:
+            _transition_band(faces, prev_base_k, row_base[k], prev_n, p.transition)
+        v_prev = v
+
+    return new_verts, faces
+
+
+def wave_limits(n_loop):
+    """（大周期上限，小周期上限）：环点数与其 2 倍。"""
+    return n_loop, 2 * n_loop
+
+
+def count_new_vertices(p, n_loop):
+    """build_frill 会新增的顶点数（不含环顶点），用来在重挂前拦住过高的细分。
+
+    首圈直接焊在环顶点上不新增；第 k 行（k>=1）的环点数是 n_loop·2^level。
+    """
+    levels = max(1, int(p.levels))
+    per_level = max(1, int(p.rows_per_level))
+    total = 0
+    for k in range(1, levels * per_level + 1):
+        level = (k - 1) // per_level + 1
+        total += n_loop << level
+    return total

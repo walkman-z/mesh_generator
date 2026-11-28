@@ -4,7 +4,8 @@
   物体上的参数组（N 面板）共用，名字、默认值、范围、提示文字不会各写一套。
 - 参数组里有一个隐藏标记 is_generated，只有标记为真的物体才被认作“本插件生成的”。
   Blender 5.2 里属性组不出现在物体的自定义属性中（keys() / get() / in 都查不到，
-  del 也删不掉），所以不能靠“有没有这个属性”来判断；清除用 property_unset()。
+  del 也删不掉），所以不能靠“有没有这个属性”来判断；解除关联只清标记，
+  不用 property_unset（实测它会把 Blender 崩掉，见 detach 的注释）。
 """
 
 import contextlib
@@ -67,10 +68,18 @@ def attach(obj, attr, values):
 
 
 def detach(obj, *attrs):
-    """去掉物体上的参数。之后它是普通网格，不再随参数重建。"""
+    """去掉物体上的参数关联。之后它是普通网格，不再随参数重建。
+
+    只清标记与重建错误（网格参数留在组里，无害且旧引用读写安全）。
+    不要用 property_unset：实测 5.2 里它销毁底层 IDProperty 组，
+    之后访问任何旧 PropertyGroup 引用会直接把 Blender 崩掉
+    （EXCEPTION_ACCESS_VIOLATION，悬垂指针）。
+    """
     for attr in attrs:
-        if getattr(obj, attr).is_generated:
-            obj.property_unset(attr)
+        settings = getattr(obj, attr)
+        if settings.is_generated:
+            settings.is_generated = False
+            settings.rebuild_error = ""
 
 
 def settings_attr(obj, *attrs):

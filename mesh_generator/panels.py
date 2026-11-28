@@ -2,13 +2,19 @@
 
 上方随时可以新建。选中的物体是本插件生成的时，下面显示它的预设和参数，
 一改动就原地重建网格；不是的话只有新建按钮和一句提示。
+
+边界褶边（frill_generator）单独一段：生成按钮只在编辑模式下可点，
+参数区在编辑模式下也可调（bmesh 增量重挂是官方支持的编辑模式更新路径）。
 """
+
+import json
 
 import bpy
 from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
-from . import live, shell_generator, skirt_generator
+from . import frill_generator, frill_presets, live, shell_generator, skirt_generator
+from .frill_generator import FrillParams as _FrillParams
 
 _MODULES = (shell_generator, skirt_generator)
 _ATTRS = tuple(module.SETTINGS for module in _MODULES)          # 参数组在物体上的属性名
@@ -22,10 +28,53 @@ def _owner(obj):
     return None if attr is None else _BY_ATTR[attr]
 
 
+def frill_defaults():
+    """边界褶边各参数的默认值（套预设时其余参数回到默认，结果确定）。"""
+    base = _FrillParams()
+    return [(name, getattr(base, name)) for name in _FrillParams.__slots__]
+
+
 def draw_new(layout):
     row = layout.row(align=True)
     row.operator("meshgen.add_shell", text="海螺/贝壳", icon='ADD')
     row.operator("meshgen.add_ruffle_skirt", text="褶边裙子", icon='ADD')
+
+
+def draw_frill(layout, context, obj):
+    """边界褶边一段：生成按钮 + 关联中褶边的参数。"""
+    layout.separator()
+    layout.label(text="边界褶边", icon='MOD_SIMPLEDEFORM')
+
+    if context.mode != 'EDIT_MESH':
+        layout.label(text="编辑模式下按住 Alt 点击开口边缘选中一圈循环边，再点生成",
+                     icon='INFO')
+        return
+
+    layout.operator("meshgen.add_frill", text="从选中的循环边生成", icon='ADD')
+    if obj is None or obj.type != 'MESH':
+        return
+    settings = obj.meshgen_frill
+    if not settings.is_generated:
+        layout.label(text="这个物体上还没有关联中的褶边", icon='INFO')
+        return
+
+    try:
+        n_loop = len(json.loads(settings.loop_data)["indices"])
+    except (AttributeError, ValueError, KeyError):
+        layout.label(text="环记录缺失：请解除后重新生成", icon='ERROR')
+        return
+
+    row = layout.row(align=True)
+    for key, meta in frill_presets.PRESETS.items():
+        op = row.operator("meshgen.apply_preset", text=meta['label'])
+        op.kind = frill_generator.KIND
+        op.preset = key
+    body = layout.column()
+    frill_generator.draw_params(body, settings, n_loop)
+
+    if settings.rebuild_error:
+        layout.label(text=settings.rebuild_error, icon='ERROR')
+    layout.operator("meshgen.detach_frill", text="解除这条褶边的关联", icon='X')
 
 
 class VIEW3D_PT_mesh_generator(Panel):
@@ -41,30 +90,40 @@ class VIEW3D_PT_mesh_generator(Panel):
 
         obj = context.active_object
         module = _owner(obj)
-        if module is None:
-            if obj is not None:
-                layout.label(text="选中的物体不是本插件生成的", icon='INFO')
-            return
+        if module is not None:
+            layout.separator()
+            layout.label(text=obj.name, icon='OBJECT_DATA')
+            editable = obj.mode == 'OBJECT'
+            if not editable:
+                # 编辑 / 雕刻等模式下不能从 Python 改网格
+                layout.label(text="回到物体模式后才能调参数", icon='INFO')
+            body = layout.column()
+            body.enabled = editable
 
-        layout.separator()
-        layout.label(text=obj.name, icon='OBJECT_DATA')
+            settings = getattr(obj, module.SETTINGS)
+            module.draw_presets(body)
+            body.separator()
+            module.draw_params(body, settings)
 
-        editable = obj.mode == 'OBJECT'
-        if not editable:
-            # 编辑 / 雕刻等模式下不能从 Python 改网格
-            layout.label(text="回到物体模式后才能调参数", icon='INFO')
-        body = layout.column()
-        body.enabled = editable
+            if settings.rebuild_error:
+                layout.label(text=settings.rebuild_error, icon='ERROR')
+            layout.separator()
+            layout.operator("meshgen.detach", text="解除参数关联", icon='X')
+        elif obj is not None and obj.mode == 'OBJECT':
+            layout.label(text="选中的物体不是本插件生成的", icon='INFO')
 
-        settings = getattr(obj, module.SETTINGS)
-        module.draw_presets(body)
-        body.separator()
-        module.draw_params(body, settings)
+        draw_frill(layout, context, obj)
 
-        if settings.rebuild_error:
-            layout.label(text=settings.rebuild_error, icon='ERROR')
-        layout.separator()
-        layout.operator("meshgen.detach", text="解除参数关联", icon='X')
+
+def apply_frill_preset(obj, key):
+    """把边界褶边预设套到关联中的褶边上：其余参数回默认，再写入预设列出的项。"""
+    settings = obj.meshgen_frill
+    with live.suspended():
+        for name, default in frill_defaults():
+            setattr(settings, name, default)
+        for name, value in frill_presets.PRESETS[key]['params'].items():
+            setattr(settings, name, value)
+    frill_generator.regenerate(obj)
 
 
 class MESHGEN_OT_apply_preset(Operator):
@@ -74,12 +133,22 @@ class MESHGEN_OT_apply_preset(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     kind: EnumProperty(
-        items=[(shell_generator.KIND, "海螺/贝壳", ""), (skirt_generator.KIND, "褶边裙子", "")])
+        items=[(shell_generator.KIND, "海螺/贝壳", ""), (skirt_generator.KIND, "褶边裙子", ""),
+               (frill_generator.KIND, "边界褶边", "")])
     preset: StringProperty()
 
     def execute(self, context):
         obj = context.active_object
-        if obj is None or live.settings_attr(obj, *_ATTRS) is None:
+        if obj is None:
+            self.report({'WARNING'}, "请先选中一个本插件生成的物体")
+            return {'CANCELLED'}
+        if self.kind == frill_generator.KIND:
+            if not obj.meshgen_frill.is_generated:
+                self.report({'WARNING'}, "这个物体上没有关联中的边界褶边")
+                return {'CANCELLED'}
+            apply_frill_preset(obj, self.preset)
+            return {'FINISHED'}
+        if live.settings_attr(obj, *_ATTRS) is None:
             self.report({'WARNING'}, "请先选中一个本插件生成的物体")
             return {'CANCELLED'}
         module = _BY_KIND[self.kind]
@@ -91,7 +160,7 @@ class MESHGEN_OT_apply_preset(Operator):
 
 
 class MESHGEN_OT_detach(Operator):
-    """去掉物体上的参数。之后它是普通网格，不再随参数重建，手动编辑不会被覆盖"""
+    """去掉物体上的参数关联。之后它是普通网格，不再随参数重建，手动编辑不会被覆盖"""
     bl_idname = "meshgen.detach"
     bl_label = "解除参数关联"
     bl_options = {'REGISTER', 'UNDO'}
@@ -105,7 +174,27 @@ class MESHGEN_OT_detach(Operator):
         return {'FINISHED'}
 
 
-_classes = (VIEW3D_PT_mesh_generator, MESHGEN_OT_apply_preset, MESHGEN_OT_detach)
+class MESHGEN_OT_detach_frill(Operator):
+    """去掉这条褶边的参数关联。褶边面保留为普通网格，手动编辑不再被覆盖"""
+    bl_idname = "meshgen.detach_frill"
+    bl_label = "解除褶边关联"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = obj.meshgen_frill if obj is not None else None
+        if settings is None or not settings.is_generated:
+            self.report({'WARNING'}, "没有关联中的边界褶边")
+            return {'CANCELLED'}
+        # 只清标记与环记录（不能用 property_unset：实测它会崩掉 Blender，见 live.detach）
+        settings.is_generated = False
+        settings.loop_data = ""
+        settings.rebuild_error = ""
+        return {'FINISHED'}
+
+
+_classes = (VIEW3D_PT_mesh_generator, MESHGEN_OT_apply_preset, MESHGEN_OT_detach,
+           MESHGEN_OT_detach_frill)
 
 
 def register():

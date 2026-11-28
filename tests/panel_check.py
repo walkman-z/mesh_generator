@@ -101,18 +101,19 @@ def draw_operator(rna, draw, overrides):
     return trace
 
 
-def draw_sidebar(obj):
-    """用给定的“当前物体”调用 N 面板的 draw()。"""
+def draw_sidebar(obj, mode='OBJECT'):
+    """用给定的“当前物体 / 模式”调用 N 面板的 draw()。"""
     trace = Trace()
     panel = SimpleNamespace(layout=Recorder(trace, -1))
-    panels.VIEW3D_PT_mesh_generator.draw(panel, SimpleNamespace(active_object=obj))
+    panels.VIEW3D_PT_mesh_generator.draw(panel, SimpleNamespace(active_object=obj, mode=mode))
     return trace
 
 
 def as_in_mode(obj, mode):
     """同一个物体，但看起来处于别的模式（后台模式进不了雕刻模式，只能这样模拟）。"""
     return SimpleNamespace(mode=mode, name=obj.name, type=obj.type,
-                           meshgen_shell=obj.meshgen_shell, meshgen_skirt=obj.meshgen_skirt)
+                           meshgen_shell=obj.meshgen_shell, meshgen_skirt=obj.meshgen_skirt,
+                           meshgen_frill=obj.meshgen_frill)
 
 
 def validate(trace, label, valid_icons):
@@ -275,6 +276,62 @@ def main():
                   valid_icons=valid_icons)
     check_sidebar("裙子 · 雕刻模式", as_in_mode(skirt, 'SCULPT'), owner=skirt_generator, locked=True,
                   valid_icons=valid_icons)
+
+    print("== N 面板 · 边界褶边段 ==")
+    import json
+    from mesh_generator import frill_generator, frill_presets
+    LOOP_DATA_8 = json.dumps({"indices": list(range(1, 9)), "points": [[0, 0, 0]] * 8})
+    FRILL_HINT = "编辑模式下按住 Alt 点击开口边缘选中一圈循环边，再点生成"
+    EDIT_HINT = "这个物体上还没有关联中的褶边"
+    from mesh_generator import frill_generator, frill_presets
+
+    # 物体模式：只有一句“去编辑模式”的提示，没有生成按钮
+    trace = draw_sidebar(shell, mode='OBJECT')
+    assert FRILL_HINT in trace.labels(), f"物体模式应提示去编辑模式: {trace.labels()}"
+    assert not trace.operators("meshgen.add_frill"), "物体模式不该有生成按钮"
+    print("  N 面板 [物体模式] OK  只有提示")
+
+    # 编辑模式、无关联：有生成按钮和“还没有褶边”的提示
+    trace = draw_sidebar(shell, mode='EDIT_MESH')
+    assert trace.operators("meshgen.add_frill"), "编辑模式应有生成按钮"
+    assert EDIT_HINT in trace.labels(), f"无关联时应提示: {trace.labels()}"
+    print("  N 面板 [编辑模式 · 无关联] OK  有生成按钮和提示")
+
+    # 编辑模式、有关联：预设按钮 + 参数区 + 解除按钮。
+    # 用一个没有其他生成器关联的物体（Cube），整条 trace 就只含褶边段
+    cube.meshgen_frill.is_generated = True
+    cube.meshgen_frill.loop_data = LOOP_DATA_8
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        validate(trace, "普通网格 · 编辑模式 · 褶边", valid_icons)
+        want = {meta['label']: {"kind": frill_generator.KIND, "preset": key}
+                for key, meta in frill_presets.PRESETS.items()}
+        have = {b.text: b.params for b in trace.operators("meshgen.apply_preset")
+                if b.params.get("kind") == frill_generator.KIND}
+        assert have == want, f"褶边预设按钮不对:\n  面板 {have}\n  预设 {want}"
+        assert trace.operators("meshgen.detach_frill"), "应有关联中的解除按钮"
+        legal = {p.identifier for p in cube.meshgen_frill.bl_rna.properties} - {"rna_type", "name"}
+        props = set(trace.props())
+        assert props <= legal, f"褶边参数引用了不存在的属性: {sorted(props - legal)}"
+        note = "上限：大周期 8，小周期 16（环点数与其 2 倍）"
+        assert note in trace.labels(), f"应显示周期上限: {trace.labels()}"
+        print(f"  N 面板 [编辑模式 · 有关联] OK  参数 {len(props)} 项，预设 {len(want)} 个")
+    finally:
+        cube.meshgen_frill.is_generated = False
+        cube.meshgen_frill.loop_data = ""
+
+    # 关联中但失效：显示出错原因
+    cube.meshgen_frill.is_generated = True
+    cube.meshgen_frill.loop_data = LOOP_DATA_8
+    cube.meshgen_frill.rebuild_error = "测试错误：原网格顶点位置已变化"
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        assert cube.meshgen_frill.rebuild_error in trace.labels(), "应显示失效原因"
+        print("  N 面板 [关联已失效] OK  显示失效原因")
+    finally:
+        cube.meshgen_frill.is_generated = False
+        cube.meshgen_frill.loop_data = ""
+        cube.meshgen_frill.rebuild_error = ""
 
     settings = shell.meshgen_shell
     settings.rebuild_error = "测试错误：网格带形态键"

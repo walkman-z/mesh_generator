@@ -1,0 +1,412 @@
+"""边界褶边生成器：编辑模式下选中一圈边界循环边，从它生成焊进原网格的褶边。
+
+- 算子 meshgen.add_frill：读选中的边界循环边，生成褶边面并焊在环顶点上；
+- 参数组 FrillSettings：存在物体上，N 面板实时调整；改动时按记录的环重挂
+  （bmesh 增量：删旧褶边面/顶点、再挂新面，原网格一字不动）；
+- 失效契约：环顶点索引和生成时的顶点数被记录，重挂前校验——用户在此期间
+  编辑了原网格（顶点数变了、环顶点位置变了）就拒绝并提示解除后重新生成。
+"""
+
+import random
+import time
+
+import bmesh
+import bpy
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty, IntProperty,
+                        PointerProperty)
+from bpy.types import Operator, PropertyGroup
+
+from . import frill_math, live
+from .frill_math import BoundaryLoop, FrillParams, loop_frames
+from .ruffle_math import TRANSITION_QUAD, TRANSITION_TRI
+
+SETTINGS = "meshgen_frill"    # 参数组在物体上的属性名
+KIND = 'FRILL'
+
+VERTEX_LIMIT = 200_000       # 单条褶边新增顶点上限（比整裙宽松，重挂是增量的）
+
+_D = FrillParams()
+
+MIN_LOOP = 8                 # 环的最少点数（太少的环挂不出有意义的波浪）
+
+
+def frill_props(update=None):
+    """属性的唯一定义。update 是参数组的改动回调，算子不需要。"""
+    options = {} if update is None else {"update": update}
+    return {
+        'ruffle_width': FloatProperty(
+            name="褶边宽度", default=_D.ruffle_width, min=0.001, soft_max=5.0, **options),
+        'flare_edge': FloatProperty(
+            name="自由边外张角 (°)", default=_D.flare_edge, min=0.0, max=180.0,
+            description="褶边在自由边处与缝线处方向的夹角，90 为水平向外；"
+                        "缝线处固定沿原网格的面延伸方向", **options),
+        'levels': IntProperty(
+            name="细分级数", default=_D.levels, min=1, max=5,
+            description="褶边顶点数逐级翻倍的次数；周期数的上限随它变", **options),
+        'rows_per_level': IntProperty(
+            name="每级行数", default=_D.rows_per_level, min=1, soft_max=16, **options),
+        'row_bias': FloatProperty(
+            name="行距偏向缝线", default=_D.row_bias, min=0.2, soft_max=4.0,
+            description="大于 1 时缝线一侧的行更密", **options),
+        'transition': EnumProperty(
+            name="过渡带",
+            items=[
+                (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边"),
+                (TRANSITION_QUAD, "全四边", "全部为四边形；环点数须为偶数"),
+            ],
+            default=_D.transition, **options),
+        'waves_big': IntProperty(
+            name="大周期数", default=_D.waves_big, min=1,
+            description="大波一圈的数量，任何整数都有效，最多到环点数", **options),
+        'amp_big': FloatProperty(
+            name="大波幅度", default=_D.amp_big, min=0.0, soft_max=1.0,
+            description="大波在自由边处的幅度", **options),
+        'phase_big': FloatProperty(
+            name="大波相位 (°)", default=_D.phase_big, min=-360.0, max=360.0, **options),
+        'big_power': FloatProperty(
+            name="大波增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
+            description="幅度从缝线到自由边的增长曲线", **options),
+        'waves_small': IntProperty(
+            name="小周期数", default=_D.waves_small, min=0,
+            description="细褶一圈的数量，0 不加；最多到环点数的 2 倍；只出现在第二次细分之后",
+            **options),
+        'amp_small': FloatProperty(
+            name="小波幅度", default=_D.amp_small, min=0.0, soft_max=1.0,
+            description="小波在自由边处的幅度；方向与大波垂直，在褶边面内沿坡向", **options),
+        'phase_small': FloatProperty(
+            name="小波相位 (°)", default=_D.phase_small, min=-360.0, max=360.0, **options),
+        'jitter': FloatProperty(
+            name="随机起伏", default=_D.jitter, min=0.0, max=1.0,
+            description="每个波的幅度随机加减的比例，0 为严格周期", **options),
+        'seed': IntProperty(
+            name="随机种子", default=_D.seed, **options),
+        'smooth_shade': BoolProperty(
+            name="平滑着色", default=_D.smooth_shade,
+            description="褶边面按面启用平滑着色", **options),
+    }
+
+
+def _internal_props():
+    """参数组里的内部属性：关联标记、失效提示、环记录。"""
+    from bpy.props import BoolProperty, IntProperty, StringProperty
+    return {
+        'is_generated': BoolProperty(default=False, options={'HIDDEN'}),
+        'rebuild_error': StringProperty(default="", options={'HIDDEN'}),
+        'vertex_base': IntProperty(default=0, options={'HIDDEN'}),
+        'loop_data': StringProperty(default="", options={'HIDDEN'}),
+    }
+
+
+def read_boundary_loop(context):
+    """读编辑模式下选中的边界循环边。
+
+    返回 (ok, 环顶点索引列表, 环顶点坐标列表, 每点相邻面法向列表, 提示文字)。
+    校验：选中的边必须都是边界边；沿边界走必须闭合成一圈；点数 >= MIN_LOOP。
+    """
+    obj = context.edit_object
+    if obj is None or obj.type != 'MESH':
+        return False, None, None, None, "请在网格物体的编辑模式下选中一圈边界循环边"
+    me = obj.data
+    bm = bmesh.from_edit_mesh(me)
+    bm.edges.ensure_lookup_table()
+    bm.verts.ensure_lookup_table()
+    sel_edges = [e for e in bm.edges if e.select and e.is_boundary]
+    if not sel_edges:
+        return False, None, None, None, "没有选中的边界边：请按住 Alt 点击开口边缘选中一圈循环边"
+
+    # 从任一选中边沿边界走，要求只经过选中边并回到起点
+    start_edge = sel_edges[0]
+    start_v = start_edge.verts[0]
+    chain_verts = [start_v, start_edge.verts[1]]
+    cur_edge = start_edge
+    cur_v = start_edge.verts[1]
+    used = {start_edge}
+    for _ in range(2 * len(sel_edges) + 4):
+        nxt = None
+        for e in cur_v.link_edges:
+            if e.is_boundary and e.select and e not in used:
+                nxt = e
+                break
+        if nxt is None:
+            if cur_v == start_v and len(chain_verts) > 2:
+                break                      # 闭合
+            return False, None, None, None, "选中的边界边没有闭合成一圈（或路径断开）"
+        used.add(nxt)
+        cur_v = nxt.verts[0] if nxt.verts[1] is cur_v else nxt.verts[1]
+        if cur_v == start_v:
+            break                          # 闭合
+        chain_verts.append(cur_v)
+        cur_edge = nxt
+    if cur_v != start_v or len(used) != len(sel_edges):
+        return False, None, None, None, "选中的边界边不止一圈，或围不成完整一圈"
+
+    n = len(chain_verts)
+    if n < MIN_LOOP:
+        return False, None, None, None, f"环只有 {n} 个顶点，至少需要 {MIN_LOOP}"
+
+    points = [tuple(v.co) for v in chain_verts]
+    normals = []
+    for v in chain_verts:
+        ns = [tuple(f.normal) for f in v.link_faces]
+        normals.append(ns or [(0.0, 0.0, 1.0)])
+    bm.verts.ensure_lookup_table()
+    indices = [v.index for v in chain_verts]
+    return True, indices, points, normals, ""
+
+
+def _loop_of(obj, settings):
+    """恢复环采样器与 seam 索引；失败返回 (None, None, 提示)。
+
+    编辑模式下必须对 bmesh 校验：未提交的改动（删点、移点）不在 mesh.vertices 里，
+    对后者校验会漏判失效。
+    返回 (loop, indices, normals, 提示)：normals 由调用方决定要不要用（编辑模式
+    的 bmesh 校验顺手取了法向，避免再建一次）。
+    """
+    import json
+    try:
+        data = json.loads(settings.loop_data)
+    except (AttributeError, ValueError):
+        return None, None, None, "环记录缺失，请解除关联后重新生成"
+    indices, points = data["indices"], data["points"]
+    me = obj.data
+
+    in_edit = obj.mode == 'EDIT'
+    bm = bmesh.from_edit_mesh(me) if in_edit else bmesh.new()
+    if not in_edit:
+        bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    if max(indices) >= len(bm.verts):
+        if not in_edit:
+            bm.free()
+        return None, None, None, "原网格顶点已变化，褶边关联失效；请解除后重新生成"
+    for idx, co in zip(indices, points):
+        v = bm.verts[idx]
+        if any(abs(v.co[k] - co[k]) > 1e-6 for k in range(3)):
+            if not in_edit:
+                bm.free()
+            return None, None, None, "原网格顶点位置已变化，褶边关联失效；请解除后重新生成"
+    # 相邻面法向从当前网格重取（用户可能只动了别处，环没动）
+    normals = []
+    for idx in indices:
+        ns = [tuple(f.normal) for f in bm.verts[idx].link_faces]
+        normals.append(ns or [(0.0, 0.0, 1.0)])
+    if not in_edit:
+        bm.free()
+    tangents, drops = loop_frames(points, normals)
+    return BoundaryLoop(points, tangents, drops), indices, normals, ""
+
+
+def regenerate(obj):
+    """按物体上存的参数重挂褶边：bmesh 增量，原网格一字不动。
+
+    编辑模式与物体模式都支持（live.rebuild 的模式限制在这里不适用：
+    bmesh.update_edit_mesh 是官方的编辑模式更新路径）。
+    """
+    settings = getattr(obj, SETTINGS)
+    if not settings.is_generated:
+        return False
+    loop, seam, _normals, error = _loop_of(obj, settings)
+    if loop is None:
+        settings.rebuild_error = error
+        return False
+
+    params = FrillParams()
+    for name in FrillParams.__slots__:
+        setattr(params, name, getattr(settings, name))
+
+    n_loop = len(loop)
+    total = frill_math.count_new_vertices(params, n_loop)
+    if total > VERTEX_LIMIT:
+        settings.rebuild_error = f"新增顶点数约 {total:,}，超过上限 {VERTEX_LIMIT:,}，没有重挂"
+        return False
+
+    # 压回周期数：必须挂在 suspended 里，否则这次赋值又会触发 _changed 递归
+    big_max, small_max = frill_math.wave_limits(n_loop)
+    with live.suspended():
+        if int(settings.waves_big) != min(int(settings.waves_big), big_max):
+            settings.waves_big = min(int(settings.waves_big), big_max)
+        if int(settings.waves_small) != min(int(settings.waves_small), small_max):
+            settings.waves_small = min(int(settings.waves_small), small_max)
+    params.waves_big = min(params.waves_big, big_max)
+    params.waves_small = min(params.waves_small, small_max)
+
+    rng = random.Random(int(params.seed))
+    me = obj.data
+    in_edit = obj.mode == 'EDIT'
+    bm = bmesh.from_edit_mesh(me) if in_edit else bmesh.new()
+    if not in_edit:
+        bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    bm.verts.ensure_lookup_table()
+
+    # 删旧褶边：面与顶点两处都用“顶点属于 seam 之外、且不在环上”判别。
+    # seam 顶点属于用户的原网格，绝不能删。判别用 Python 对象身份（id 集合），
+    # 不用顶点索引：编辑模式下 bmesh 索引随删改重排，vertex_base 只是生成时
+    # 的一个快照数，两次重挂之间用户在别处动过网格后并不可靠。
+    seam_verts = [bm.verts[i] for i in seam]
+    seam_ids = set(id(v) for v in seam_verts)
+    base = settings.vertex_base
+    old_faces = [f for f in bm.faces
+                 if any(v.index >= base and id(v) not in seam_ids for v in f.verts)]
+    for f in old_faces:
+        bm.faces.remove(f)
+    bm.verts.ensure_lookup_table()
+    for v in [v for v in bm.verts if v.index >= base and id(v) not in seam_ids]:
+        bm.verts.remove(v)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+
+    info = {}
+    new_verts, faces = frill_math.build_frill(loop, params, seam, base, rng, info)
+    if len(new_verts) != total:
+        settings.rebuild_error = "顶点数估算与生成不符，请解除后重新生成"
+        if not in_edit:
+            bm.free()
+        return False
+
+    # 挂新面：新顶点按 base 起编号建出来，面引用 seam_verts 与新顶点
+    new_bm_verts = []
+    for co in new_verts:
+        new_bm_verts.append(bm.verts.new(co))
+    bm.verts.ensure_lookup_table()
+    for f in faces:
+        verts = [bm.verts[i] if i < base else new_bm_verts[i - base] for i in f]
+        try:
+            bm.faces.new(verts)
+        except ValueError:
+            pass                    # 首圈焊接面在环点数=1 级时可能重复，跳过
+
+    # 平滑着色：只对褶边面。from_edit_mesh 的 bm 面顺序未定，用顶点归属判别
+    bm.faces.ensure_lookup_table()
+    for f in bm.faces:
+        if any(v.index >= base for v in f.verts):
+            f.smooth = params.smooth_shade
+
+    if in_edit:
+        bmesh.update_edit_mesh(me)
+    else:
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+    settings.rebuild_error = ""
+    return True
+
+
+class MESHGEN_OT_add_frill(Operator):
+    """从选中的边界循环边生成焊进原网格的褶边"""
+    bl_idname = "meshgen.add_frill"
+    bl_label = "边界褶边"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    __annotations__ = frill_props()
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'EDIT_MESH'
+
+    def execute(self, context):
+        t0 = time.perf_counter()
+        ok, indices, points, normals, error = read_boundary_loop(context)
+        obj = context.edit_object
+        if not ok:
+            self.report({'ERROR'}, error)
+            return {'CANCELLED'}
+
+        # 该物体上已有一条关联中的褶边：先生成新的会把参数组覆盖——按用户的
+        # 顺序生成工作流，这里直接拒绝，提示先解除
+        settings = getattr(obj, SETTINGS)
+        if settings.is_generated:
+            self.report({'ERROR'}, "这个物体上已有一条关联中的褶边；请先解除关联（或继续调它的参数），"
+                                   "定型后再生成下一条")
+            return {'CANCELLED'}
+
+        # 如果物体本身是本插件的其他生成器（海螺/整裙），先解除它的参数关联，
+        # 之后调参重建才不会抹掉刚挂的褶边
+        from . import live, panels
+        if live.settings_attr(obj, *panels._ATTRS) is not None:
+            live.detach(obj, *panels._ATTRS)
+            self.report({'INFO'}, "已解除该物体的生成器参数关联（避免整块重建抹掉褶边）")
+
+        # 把算子参数存到物体上并记录环。vertex_base 是“新增顶点编号的起点”，
+        # 编辑模式下未提交的 bmesh 顶点不在 mesh.vertices 里，必须数 bmesh
+        import bmesh as _bmesh
+        import json
+        bm = _bmesh.from_edit_mesh(obj.data)
+        n_existing = len(bm.verts)
+        for name in FrillParams.__slots__:
+            setattr(settings, name, getattr(self, name))
+        settings.vertex_base = n_existing
+        settings.loop_data = json.dumps({"indices": indices, "points": points})
+        settings.is_generated = True
+
+        if not regenerate(obj):
+            error = settings.rebuild_error or "未知原因"
+            settings.is_generated = False
+            settings.loop_data = ""
+            self.report({'ERROR'}, "褶边没有生成：" + error)
+            return {'CANCELLED'}
+
+        ms = (time.perf_counter() - t0) * 1000
+        self.report({'INFO'}, f"褶边已焊接到选中的循环边：{len(indices)} 个环顶点，耗时 {ms:.0f} ms；"
+                              f"N 面板里可实时调参")
+        return {'FINISHED'}
+
+
+def _changed(self, context):
+    regenerate(self.id_data)
+
+
+class FrillSettings(PropertyGroup):
+    """存在物体上的边界褶边参数。"""
+
+    __annotations__ = {**frill_props(update=_changed), **_internal_props()}
+
+
+def draw_params(layout, s, n_loop):
+    """参数控件。n_loop 是环点数，用于显示周期上限。"""
+    layout.label(text="褶边", icon='MOD_SIMPLEDEFORM')
+    layout.prop(s, "ruffle_width")
+    layout.prop(s, "flare_edge")
+    row = layout.row(align=True)
+    row.prop(s, "levels")
+    row.prop(s, "rows_per_level")
+    layout.prop(s, "row_bias")
+    layout.prop(s, "transition")
+
+    layout.separator()
+    layout.label(text="波浪", icon='RNDCURVE')
+    row = layout.row(align=True)
+    row.prop(s, "waves_big")
+    row.prop(s, "amp_big")
+    layout.prop(s, "big_power")
+    layout.prop(s, "phase_big")
+    row = layout.row(align=True)
+    row.prop(s, "waves_small")
+    row.prop(s, "amp_small")
+    if s.waves_small > 0:
+        layout.prop(s, "phase_small")
+        if s.levels < 2:
+            layout.label(text="小波只出现在第二次细分之后，请把细分级数调到 2 以上", icon='INFO')
+    big_max, small_max = frill_math.wave_limits(n_loop)
+    layout.label(text="上限：大周期 {}，小周期 {}（环点数与其 2 倍）".format(big_max, small_max),
+                 icon='INFO')
+    row = layout.row(align=True)
+    row.prop(s, "jitter")
+    if s.jitter > 0.0:
+        row.prop(s, "seed")
+
+    layout.separator()
+    row = layout.row(align=True)
+    row.prop(s, "smooth_shade")
+
+
+def register():
+    bpy.utils.register_class(FrillSettings)
+    bpy.types.Object.meshgen_frill = PointerProperty(type=FrillSettings)
+    bpy.utils.register_class(MESHGEN_OT_add_frill)
+
+
+def unregister():
+    bpy.utils.unregister_class(MESHGEN_OT_add_frill)
+    del bpy.types.Object.meshgen_frill
+    bpy.utils.unregister_class(FrillSettings)
