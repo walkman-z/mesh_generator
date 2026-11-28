@@ -63,7 +63,7 @@ lens = [math.dist(pts2[j], pts2[(j+1)%n]) for j in range(n)]
 assert abs(min(lens) - max(lens)) > 0.01, "测试环应当不均匀"
 print("  不均匀环构造 OK，弧长参数化由 sample(u) 分担（采样密集时自然均匀）")
 
-print("== 折裥波形（峰谷同形、占空比可调、周期数精确）+ v³ 振幅增长 ==")
+print("== 折裥波形（峰谷同形、占空比可调、周期数精确）+ 径向振幅增长 ==")
 from mesh_generator.ruffle_math import _Wave
 import random as _random
 N_S = 4096
@@ -122,39 +122,49 @@ for cnt in (4, 8, 14, 48):
                 if vals[i] > 0.5 and vals[i] >= vals[i - 1] and vals[i] > vals[(i + 1) % N_S])
     assert peaks == cnt, f"count={cnt} 时实测 {peaks} 个峰"
 
-# 6) 褶深随 v^big_power 增长；默认要接近样例：褶瓣从缝线起就张开
+# 6) 褶深随 v^big_power 增长；默认要接近样例的观感
 p_chk = frill_math.FrillParams()
-assert 0.8 <= p_chk.amp_big <= 1.0, "褶深默认应接近满幅（谷收拢到缝线）"
+assert 0.6 <= p_chk.amp_big <= 1.0, "褶深默认应接近满幅"
 assert p_chk.big_power <= 1.5, "big_power 默认应接近 1（褶缝从缝线一路敞到外缘）"
-pts_s = [(math.cos(2*math.pi*i/n)*3, math.sin(2*math.pi*i/n)*3, 0.0) for i in range(n)]
-radial_s = [[(math.cos(2*math.pi*i/n), math.sin(2*math.pi*i/n), 0.0)] for i in range(n)]
+# 用 96 边形环：断言径向摆幅的绝对数值时，基础环的多边形弦效应会混进半径
+# （24 边形弦中点比顶点近 3·(1−cos(π/24))=0.026，和振幅同量级）。
+ns = 96
+pts_s = [(math.cos(2*math.pi*i/ns)*3, math.sin(2*math.pi*i/ns)*3, 0.0) for i in range(ns)]
+radial_s = [[(math.cos(2*math.pi*i/ns), math.sin(2*math.pi*i/ns), 0.0)] for i in range(ns)]
 tg_s, dp_s = frill_math.loop_frames(pts_s, radial_s)
 lp_s = frill_math.BoundaryLoop(pts_s, tg_s, dp_s)
 p_r = frill_math.FrillParams()
 p_r.levels = 3; p_r.rows_per_level = 3; p_r.waves_big = 10; p_r.amp_big = 0.7
 p_r.waves_small = 0; p_r.big_power = 3.0
-nv_r, _ = frill_math.build_frill(lp_s, p_r, list(range(n)), n, _random.Random(0), {})
+nv_r, _ = frill_math.build_frill(lp_s, p_r, list(range(ns)), ns, _random.Random(0), {})
 per_r, total_r = p_r.rows_per_level, p_r.levels * p_r.rows_per_level
 rows = []
 off = 0
 for kk in range(1, total_r + 1):
-    cnt = n << ((kk - 1) // per_r + 1)
+    cnt = ns << ((kk - 1) // per_r + 1)
     rows.append(nv_r[off:off + cnt]); off += cnt
 def spread(row):
     rr = [math.hypot(v[0], v[1]) for v in row]
     return max(rr) - min(rr)
-# 第一行在 v=1/9 处，v³ 已很小但仍有少量收拢（且叠了外张角的几何投影）
+def zspread(row):
+    zz = [v[2] for v in row]
+    return max(zz) - min(zz)
+# 第一行在 v=1/9 处，v³ 已很小，起伏应远小于末行
 assert spread(rows[0]) < 0.10 * spread(rows[-1]), \
     f"第一行应明显小于末行：{spread(rows[0]):.4f} vs 末行 {spread(rows[-1]):.4f}"
 assert spread(rows[-1]) > 0.2, f"末行起伏过小：{spread(rows[-1]):.4f}"
-# 褶是“整条轮廓按波形收缩”：自由边最内点应远小于整幅外张半径。
-# 外张 90°、宽度 0.55、褶深 0.7 时，谷收到整幅的 30%，即 r≈3+0.17。
+# 【方向回归守卫】褶必须只在径向里外动：同一行内所有顶点 z 必须完全一致。
+# 曾经把 q_h（生长方向的分量）也按波形缩放，于是褶变成上下抖动——
+# 用户报的就是这个：“波动方向不对，为什么变成上下波动了？”
+for kk, row in enumerate(rows):
+    assert zspread(row) < 1e-9, \
+        f"第 {kk + 1} 行出现了上下起伏 {zspread(row):.4f}（褶只允许径向里外动）"
+# 径向摆幅要对得上参数：峰谷半径差 = 2 × 0.5 × 褶深 × 宽度 × v^power
+d_amp = 0.5 * p_r.amp_big * p_r.ruffle_width
 rr_last = [math.hypot(v[0], v[1]) for v in rows[-1]]
-assert min(rr_last) < 3.0 + 0.25 * 0.55, \
-    f"褶谷没有收拢回缝线附近：最内 r={min(rr_last):.3f}（应接近 3.0）"
-# 褶的主方向必须是径向（里外）：波峰处的半径要明显大于波谷处。
-# 直接按每个末行顶点的环向相位算波形再分组比较——这与收缩模型无关，
-# 也正好守住以前“振幅加错轴、褶只上下抖、半径不随波形变”的回归。
+assert abs((max(rr_last) - min(rr_last)) - 2 * d_amp) < 0.01, \
+    f"径向摆幅不符：实测 {max(rr_last) - min(rr_last):.4f}，应为 {2 * d_amp:.4f}"# 褶的主方向必须是径向（里外）：波峰处的半径要明显大于波谷处。
+# 按每个末行顶点的环向相位算波形再分组比较，守住“半径不随波形变”的回归。
 def wave_corr(row, p_):
     w_ = _Wave(p_.waves_big, p_.phase_big, 0.0, _random.Random(0))
     hi_r, lo_r = [], []
@@ -173,7 +183,7 @@ assert peak_r - valley_r > 0.1, \
     f"波峰与波谷的半径几乎相同（{peak_r:.3f} vs {valley_r:.3f}）：褶没有长在径向上"
 print(f"  幅度 ±1、峰谷同形、占空比=peak_width；饱满度使褶片宽 {wide[0]:.2f}→{wide[2]:.2f}、"
       f"折痕斜率 {sharp[0]:.2e}→{sharp[2]:.2e}；周期数 4/8/14/48 精确；"
-      f"末行 r {min(rr_last):.2f}..{max(rr_last):.2f}（褶谷收拢到缝线） ✓")
+      f"末行 r {min(rr_last):.2f}..{max(rr_last):.2f}（每行 z 恒定，只在径向起伏） ✓")
 
 print("== 编辑模式生成 + 重挂零破坏 ==")
 mesh = bpy.data.meshes.new("base")

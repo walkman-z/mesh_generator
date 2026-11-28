@@ -11,10 +11,11 @@
 - 这里的环是任意边界循环边 BoundaryLoop：
   * 环上参数按弧长均匀分布（点距不均时波浪依然均匀铺开）；
   * 轮廓在 (H, O) 基里累积：H = T̂×N̂ 是切平面内、垂直于边界、指向网格外的
-    生长方向，O = H×T̂ 是原面的法向；外张角 0 时沿 H（原面延续），
-    到自由边弯向 O（flare_edge=90 时完全水平外张）；
-  * 波浪缩放的是**整条轮廓的伸展量**：峰处保持整幅，谷处收拢回缝线，
-    于是褶片扇形张开、褶间留窄缝——这是“褶”而不是一圈等宽花边；
+    生长方向，O = H×T̂ 是外向方向（竖直裙壁上就是水平径向）；外张角 0 时沿 H
+    （原面延续），到自由边弯向 O（flare_edge=90 时完全水平外张）；
+  * 波浪只加在**环平面内**的外向 P 上（P = O 去掉沿环轴的分量）：褶严格在缝线
+    所在平面里一进一出，每环的高度完全不变。直接沿曲面法向 O 位移不行——锥形
+    裙壁的法向是斜的，会带上垂直分量，褶就上下抖了；缩放 H 方向的分量同样会。
   * 首圈顶点直接焊在环顶点上（seam_indices 引用原网格顶点，不产生新顶点）。
 """
 
@@ -47,17 +48,18 @@ class FrillParams:
         self.transition = TRANSITION_TRI
 
         self.waves_big = 12          # 大周期：一圈的褶片数
-        self.amp_big = 0.85          # 褶深：谷收拢掉整幅宽的比例（1 = 谷完全收到缝线）
+        # 褶深：峰到谷的径向差，按褶边宽度的比例（0.85 → 峰谷差约 0.47 倍宽）。
+        # 只在环平面内里外摆动，高度完全不变。
+        self.amp_big = 0.85
         self.phase_big = 0.0
-        # 褶深随高度的增长指数：1 = 褶缝从缝线起就一路敞到自由边，
-        # 每片褶是一个从缝线张开的扇面（手作样例就是这样）；
-        # 调大会把褶缝压到只在外缘出现，读起来像一圈浅花边。
+        # 褶深沿宽度方向的增长指数：1 = 从缝线起均匀加深（褶缝从缝线一路
+        # 敞到自由边）；越大褶缝越集中在外缘，缝线附近越平。
         self.big_power = 1.0
         # 褶顶占的切向比例（占空比）：0.5 = 褶片与缝等宽；越大褶片越宽、缝越窄。
-        self.peak_width = 0.8
+        self.peak_width = 0.65
         # 褶片饱满度：越大褶片越宽越饱满、片间折痕越清楚；
-        # 越小越接近柔和正弦（褶片连绵、圆滑）。默认 0.3。
-        self.crease_smooth = 0.3
+        # 越小越接近柔和正弦（褶片连绵、圆滑）。默认 0.35。
+        self.crease_smooth = 0.35
         self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
         self.amp_small = 0.04
         self.phase_small = 0.0
@@ -90,6 +92,16 @@ class BoundaryLoop:
             self._cum[j] = acc / total
             acc += lengths[j]
         self._n = n
+        # 环所在平面的法轴（Newell 法）：用来把褶的位移限制在**环平面内**，
+        # 不让它顺着曲面法向上下跑。
+        ax = ay = az = 0.0
+        for j in range(n):
+            x0, y0, z0 = points[j]
+            x1, y1, z1 = points[(j + 1) % n]
+            ax += (y0 - y1) * (z0 + z1)
+            ay += (z0 - z1) * (x0 + x1)
+            az += (x0 - x1) * (y0 + y1)
+        self.axis = _normalize((ax, ay, az))
 
     def __len__(self):
         return self._n
@@ -115,7 +127,14 @@ class BoundaryLoop:
         t0, t1 = self.tangents[j], self.tangents[(j + 1) % n]
         h0, h1 = self.drops[j], self.drops[(j + 1) % n]
         mix = lambda a, b: tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
-        return mix(p0, p1), mix(t0, t1), mix(h0, h1)
+        # 插值后的 t、h 必须重新归一化：两个单位向量线性插值后模长小于 1
+        # （圆上相邻切向差半个步长时 |t|≈0.983），不归一化的话 o = h×t 也跟着
+        # 变短，褶的振幅会被逐点缩小几百分点，形状也歪。
+        th = _normalize(mix(t0, t1))
+        hh = mix(h0, h1)
+        # h 对 t 正交化再归一化：保证 (t, h) 是正交基，o = h×t 才是严格的单位外向
+        dot = hh[0] * th[0] + hh[1] * th[1] + hh[2] * th[2]
+        return mix(p0, p1), th, _normalize(tuple(hh[k] - dot * th[k] for k in range(3)))
 
 
 def _normalize(v):
@@ -221,33 +240,36 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
         cb = cos(beta1 * v)
         sb = sin(beta1 * v)
 
-        a_big = p.amp_big * (v ** p.big_power)
-        a_small = (p.amp_small * ((v - v_small) / (1.0 - v_small))
+        a_big = 0.5 * p.amp_big * p.ruffle_width * (v ** p.big_power)
+        a_small = (0.5 * p.amp_small * p.ruffle_width * (v - v_small) / (1.0 - v_small)
                    if small and level >= 2 else 0.0)
 
         row_base[k] = vertex_base + len(new_verts)
         row_count[k] = n
+        axis = loop.axis
         for j in range(n):
             s, t, h = loop.sample(j / n)
             o = (h[1] * t[2] - h[2] * t[1],
                  h[2] * t[0] - h[0] * t[2],
                  h[0] * t[1] - h[1] * t[0])
-            # 折裥：**整条褶边的伸展量**按波形缩放，而不是在轮廓外再叠一层偏移。
-            # 峰处 m=1，褶边保持整幅宽；谷处 m=1−amp，收拢回缝线附近，
-            # 于是两褶之间是一条窄缝、褶片本身是张开的扇形——这才是“褶”。
-            # （若改成在等宽花边边缘加正弦偏移，外轮廓永远是一圈等宽波浪，
-            #   俯视读起来是齿轮而不是褶片。）
-            # 振幅乘 v^big_power：缝线附近几乎不收拢，越到自由边褶越深。
-            wave_big = big.pleat(j / n, p.peak_width, p.crease_smooth)
-            m = 1.0 - 0.5 * a_big * (1.0 - wave_big)
+            # 折裥的位移方向 P：把外向 o 投影到**环平面内**。锥形裙壁的法向是斜的，
+            # 直接沿 o 位移会带上垂直分量——褶就上下抖了（用户报的“波动方向不对”）。
+            # 投影掉沿环轴的分量后，褶严格在缝线所在的平面里一进一出；
+            # 手作样例正是这样：外环半径 1.08..1.47，z 只有 0.018 的起伏。
+            dot_o = o[0] * axis[0] + o[1] * axis[1] + o[2] * axis[2]
+            pdir = _normalize((o[0] - dot_o * axis[0],
+                               o[1] - dot_o * axis[1],
+                               o[2] - dot_o * axis[2]))
+            # 褶只在 P 上加偏移，q_h 一个字都不动（q_h 是沿生长方向的累计量，
+            # 缩放它会把褶谷抬起/落下，同样变成上下抖动）。
+            d = a_big * big.pleat(j / n, p.peak_width, p.crease_smooth)
             if small:
-                wave_small = small.pleat(j / n, p.peak_width, p.crease_smooth)
-                m -= 0.5 * a_small * (1.0 - wave_small)
-            kh = q_h * m
-            ko = q_o * m
-            new_verts.append((s[0] + kh * h[0] + ko * o[0],
-                              s[1] + kh * h[1] + ko * o[1],
-                              s[2] + kh * h[2] + ko * o[2]))
+                d += a_small * small.pleat(j / n, p.peak_width, p.crease_smooth)
+            kh = q_h
+            ko = q_o
+            new_verts.append((s[0] + kh * h[0] + ko * o[0] + d * pdir[0],
+                              s[1] + kh * h[1] + ko * o[1] + d * pdir[1],
+                              s[2] + kh * h[2] + ko * o[2] + d * pdir[2]))
 
         # 行与行之间的面：上一行（k-1）的顶点编号解包
         prev_base_k, prev_n = row_base[k - 1], row_count[k - 1]

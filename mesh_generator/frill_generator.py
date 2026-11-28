@@ -60,13 +60,13 @@ def frill_props(update=None):
             description="大波一圈的数量，任何整数都有效，最多到环点数", **options),
         'amp_big': FloatProperty(
             name="褶深", default=_D.amp_big, min=0.0, max=1.0,
-            description="两褶之间收拢的深度，按整幅褶边宽度的比例；"
-                        "1 时褶谷完全收回到缝线，0 时是平直的等宽边", **options),
+            description="波峰到波谷的里外摆幅，按褶边宽度的比例；"
+                        "褶只在缝线平面内一进一出，高度不变", **options),
         'phase_big': FloatProperty(
             name="大波相位 (°)", default=_D.phase_big, min=-360.0, max=360.0, **options),
         'big_power': FloatProperty(
             name="褶深增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
-            description="褶深从缝线到自由边的增长曲线；越大缝线附近越平整", **options),
+            description="褶深从缝线到自由边的增长曲线；1 为均匀加深，越大缝线附近越平", **options),
         'crease_smooth': FloatProperty(
             name="褶片饱满度", default=_D.crease_smooth, min=0.0, max=1.0,
             description="越大褶片越宽越饱满、片间折痕越清楚；越小越接近柔和正弦，褶片连绵圆滑",
@@ -81,8 +81,8 @@ def frill_props(update=None):
             **options),
         'amp_small': FloatProperty(
             name="小波幅度", default=_D.amp_small, min=0.0, max=1.0,
-            description="叠在大褶上的细褶深度，同样按整幅宽度的比例、只出现在第二次细分之后",
-            **options),
+            description="叠在大褶上的细褶摆幅，按褶边宽度的比例，"
+                        "同样只在缝线平面内起伏，只出现在第二次细分之后", **options),
         'phase_small': FloatProperty(
             name="小波相位 (°)", default=_D.phase_small, min=-360.0, max=360.0, **options),
         'jitter': FloatProperty(
