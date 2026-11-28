@@ -151,6 +151,19 @@ def read_boundary_loop(context):
     if n < MIN_LOOP:
         return False, None, None, None, f"环只有 {n} 个顶点，至少需要 {MIN_LOOP}"
 
+    # 校正环的遍历方向：上面是从任意一条选中边出发走的，顺/逆取决于 Blender
+    # 内部的边顺序，两次可能不同。方向错了，生成出来的褶边整片法线会翻转。
+    # 判据：边界边只有一个相邻面；褶边焊接面会沿 c1→c 走这条边，所以原网格面
+    # 必须沿 c→c1 走，二者才反向（相邻面绕向相反才是一致的）。
+    v0, v1 = chain_verts[0], chain_verts[1]
+    face = next((f for f in v0.link_faces if v1 in f.verts), None)
+    if face is not None:
+        order = list(face.verts)
+        forward = any(order[i] is v0 and order[(i + 1) % len(order)] is v1
+                      for i in range(len(order)))
+        if not forward:
+            chain_verts.reverse()      # 反向后每条环边都与原网格面反向
+
     points = [tuple(v.co) for v in chain_verts]
     normals = []
     for v in chain_verts:

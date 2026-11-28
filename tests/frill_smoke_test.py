@@ -232,6 +232,76 @@ print(f"  用户加几何后调参被拒、几何完好（{count_before} 顶点�
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.data.objects.remove(obj_b, do_unlink=True)
 
+print("== 绕向（环遍历方向无关）==")
+# 环是从任意一条选中边出发走的，顺/逆取决于 Blender 内部边顺序。方向反了，
+# 整片褶边法线会翻。这里用正反两种原网格各生成一次，断言绕向都一致。
+def make_cylinder(name, reverse_ring, n=12):
+    m = bpy.data.meshes.new(name)
+    b = bmesh.new()
+    bot_v, top_v = [], []
+    for i in range(n):
+        th = 2*math.pi*i/n
+        bot_v.append(b.verts.new((math.cos(th), math.sin(th), 0.0)))
+        top_v.append(b.verts.new((math.cos(th), math.sin(th), 1.0)))
+    order = list(range(n)) if not reverse_ring else list(reversed(range(n)))
+    for k in range(n):
+        i, j = order[k], order[(k+1) % n]
+        b.faces.new((bot_v[i], bot_v[j], top_v[j], top_v[i]))
+    b.faces.new(tuple(top_v))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    b.normal_update()
+    b.to_mesh(m); b.free(); m.update()
+    o = bpy.data.objects.new(name, m)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+def winding_check(o, tag):
+    me = o.data
+    b = bmesh.new(); b.from_mesh(me)
+    b.faces.ensure_lookup_table(); b.edges.ensure_lookup_table()
+    same = 0
+    for e in b.edges:
+        if len(e.link_faces) != 2:
+            continue
+        f0, f1 = e.link_faces
+        def d_of(f):
+            vs = [v.index for v in f.verts]
+            if e.verts[0].index not in vs:
+                return None
+            i0 = vs.index(e.verts[0].index)
+            return vs[(i0+1) % len(vs)] == e.verts[1].index
+        a, bb = d_of(f0), d_of(f1)
+        if a is not None and bb is not None and a == bb:
+            same += 1
+    b.free()
+    assert same == 0, f"[{tag}] 有 {same} 条边的相邻面绕向相同（法线会翻转）"
+    # recalc 后不该有面被翻：说明褶边与原网格朝向一致
+    copy_me = me.copy()
+    b2 = bmesh.new(); b2.from_mesh(copy_me)
+    bmesh.ops.recalc_face_normals(b2, faces=b2.faces[:])
+    b2.to_mesh(copy_me); b2.free(); copy_me.update()
+    flipped = sum(1 for pa, pb in zip(me.polygons, copy_me.polygons)
+                  if pa.normal.dot(pb.normal) < 0)
+    bpy.data.meshes.remove(copy_me)
+    assert flipped == 0, f"[{tag}] 有 {flipped} 个面朝向与原网格相反"
+
+for rev in (False, True):
+    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    o = make_cylinder(f"wind{int(rev)}", rev)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode='EDIT')
+    bm_w = bmesh.from_edit_mesh(o.data)
+    bm_w.edges.ensure_lookup_table()
+    for e in bm_w.edges:
+        e.select = (e.verts[0].co.z < 0.5 and e.verts[1].co.z < 0.5)
+    bmesh.update_edit_mesh(o.data)
+    assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+    bpy.ops.object.mode_set(mode='OBJECT')
+    winding_check(o, f"reverse_ring={rev}")
+    bpy.data.objects.remove(o, do_unlink=True)
+print("  正反两种环遍历方向：绕向都一致、无面被翻 ✓")
+
 print("== 预设 ==")
 from mesh_generator import panels as panels_mod, frill_presets
 # 预设前先把网格恢复：用另一条干净的环重新生成
