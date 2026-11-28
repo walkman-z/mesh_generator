@@ -165,7 +165,10 @@ def main():
     print(f"INSTALL_OK {'更新' if existed else '安装'}完成：{target}")
     print(f"  {len(installed)} 个文件与 HEAD 逐一一致")
     print("  config/ 目录下的既有文件全部未变，没有新增文件")
-    print("  未启用：请在 Blender 的 编辑 > 偏好设置 > 插件 里搜索“网格生成器”并勾选")
+    if existed:
+        print("  正开着的 Blender 用的还是旧代码：重启（或按 F3 搜 Reload Scripts）才会用上新版本")
+    else:
+        print("  还没启用：请在 Blender 的 编辑 > 偏好设置 > 插件 里搜索“网格生成器”并勾选")
 
 
 if __name__ == "__main__":
