@@ -132,56 +132,36 @@ class _Wave:
         return v
 
     def pleat(self, u, peak_share=0.5, smooth=0.5):
-        """折裥波形：一片片向外鼓起的褶片，片间是折痕。
+        """折裥波形：一片片鼓起的褶片，片间是折痕。
 
-            v = 2·cos(π s / 2)^p − 1,   p = 1 + 3·smooth
+        一个周期切成两段：褶顶段占 peak_share，褶谷段占其余。两段都是
+        **同一个**凸起曲线，只是切向宽度不同：
 
-        s∈[0,1] 是褶内相位（0 = 褶顶中心，1 = 折痕中心）：
-        - s=0 处 cos=1 → v=+1，且导数恒为 0，所以**褶顶始终是圆顶**；
-        - s=1 处 cos=0 → v=−1；p 越大，那里的导数越接近 0，
-          折痕从**尖 V** 过渡到**圆润的低谷**（smooth 参数控制）。
+            褶顶段  v = +T(k, sin(πs))
+            褶谷段  v = −T(k, sin(πs))      T(k, x) = tanh(k·x)/tanh(k)
 
-        peak_share 控制褶顶占的角度比例（0.5 = 褶顶与折痕各半）。
-        幅度始终 ±1，与 p 无关。
+        所以褶顶与褶谷形状完全相同，宽度比例由 peak_share 定——这是真正的
+        占空比：v>0 的弧长比例恰好等于 peak_share。
+
+        k = 1 + 6·smooth 控制褶片饱满度：
+        - 曲线是 tanh 复合正弦，处处光滑，没有尖点；
+        - k 小时接近正弦：褶片柔和连绵、折痕不明显；
+        - k 大时 ±1 附近被拉平 → 褶片宽而饱满、圆肩，过零处变陡
+          → 交界折痕清楚。k 有限，折痕仍是圆滑过渡而不是尖 V。
+
+        幅度始终 ±1，与 k、peak_share 无关。
         """
-        w = min(max(peak_share, 0.2), 0.85)
-        p = 1.0 + 3.0 * min(max(smooth, 0.0), 1.0)
-        x = (self.count * u + self.shift) % self.count
-        t = (x / self.count) % 1.0
+        w = min(max(peak_share, 0.15), 0.85)
+        k = 1.0 + 6.0 * min(max(smooth, 0.0), 1.0)
+        norm = math.tanh(k)
+        t = (self.count * u + self.shift) % 1.0
         if t < w:
-            s = t / w                      # 0..1：褶顶中心 → 折痕
+            v = math.tanh(k * sin(pi * t / w)) / norm
         else:
-            s = 1.0 - (t - w) / (1.0 - w)  # 1..0：折痕 → 下一个褶顶
-        v = 2.0 * (cos(pi * s * 0.5) ** p) - 1.0
+            v = -math.tanh(k * sin(pi * (t - w) / (1.0 - w))) / norm
         if self.weights is not None:
-            v *= self.weights[int(x + 0.75) % self.count]
-        return v
-
-    def pleated(self, u, peak_share):
-        """折裥波形：先做余弦波动，再把**波峰与波谷各自在切向上缩放**。
-
-        做法是分段线性重映射相位（不是整形幅值）：
-            峰叶 t∈[0, w)：相位 −π/2 → +π/2
-            谷叶 t∈[w, 1)：相位 +π/2 → 3π/2
-        w = peak_share，0.5 时是标准余弦；>0.5 时峰占更多切向、谷被压窄。
-
-        关键性质（这是“缩放”而非“压平”的原因）：
-        - 两叶各自都是**完整的半余弦弧**，所以峰顶、谷底都保持圆润，
-          不会像 tanh/幂函数那样把顶部压成平台；
-        - 两叶交界处相位斜率从 π/w 跳到 π/(1−w)，导数不连续 →
-          自然形成**尖折痕**，正是折裥的折线；
-        - 幅度始终 ±1（只是重新分配切向长度）。
-        """
-        w = min(max(peak_share, 0.15), 0.88)
-        x = (self.count * u + self.shift) % self.count
-        t = (x / self.count) % 1.0
-        if t < w:
-            phi = -pi / 2 + pi * t / w
-        else:
-            phi = pi / 2 + pi * (t - w) / (1.0 - w)
-        v = cos(phi)
-        if self.weights is not None:
-            v *= self.weights[int(x + 0.75) % self.count]
+            # 每个周期在 t=0 处换权重，那里 v=0，幅度不会突变
+            v *= self.weights[int(math.floor(self.count * u + self.shift)) % self.count]
         return v
 
 

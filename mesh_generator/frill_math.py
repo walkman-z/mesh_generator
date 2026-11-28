@@ -1,17 +1,20 @@
 """边界褶边的数学层：任意闭合环上的焊接式褶边，不依赖 bpy，纯计算。
 
-与 ruffle_math（整条裙子）共用波浪规则：大波与小波都沿褶边面法向，
-小波只落在第 2 级起的环上。褶边还有“波峰宽度”：对波形做相位整形，
-折裥波形：余弦波动 + 相位分段重映射，把波峰与波谷各自在切向上缩放，
-于是峰宽谷窄、各自保持圆弧，交界处形成尖折痕（peak_width）。
+与 ruffle_math（整条裙子）共用波浪规则：大波与小波都沿**褶边面法向**（里外鼓），
+小波只落在第 2 级起的环上。波形用 ruffle_math._Wave.pleat：褶顶与褶谷是同一个
+半正弦凸起（形状相同），peak_width 控制两者占的切向比例，crease_smooth 控制
+平台宽窄与折痕利度。
 
 区别在于环从哪来：
 
 - 裙子的环是水平圆 CircleLoop，缝线角继承裙身；
 - 这里的环是任意边界循环边 BoundaryLoop：
   * 环上参数按弧长均匀分布（点距不均时波浪依然均匀铺开）；
-  * 垂坠方向 H 取环顶点相邻面法向的平均（布料如果继续往下走的方向），
-    褶边在缝线处完全沿原面的延续方向（外张角固定为 0），再弯向自由边角度；
+  * 轮廓在 (H, O) 基里累积：H = T̂×N̂ 是切平面内、垂直于边界、指向网格外的
+    生长方向，O = H×T̂ 是原面的法向；外张角 0 时沿 H（原面延续），
+    到自由边弯向 O（flare_edge=90 时完全水平外张）；
+  * 波浪缩放的是**整条轮廓的伸展量**：峰处保持整幅，谷处收拢回缝线，
+    于是褶片扇形张开、褶间留窄缝——这是“褶”而不是一圈等宽花边；
   * 首圈顶点直接焊在环顶点上（seam_indices 引用原网格顶点，不产生新顶点）。
 """
 
@@ -36,24 +39,25 @@ class FrillParams:
     )
 
     def __init__(self):
-        self.ruffle_width = 0.55     # 褶边宽度
+        self.ruffle_width = 0.55     # 褶边宽度（缝线到自由边的展开长度）
         self.flare_edge = 90.0       # 自由边外张角（度）；缝线处固定沿原面方向（60 贴近下垂，120 外翻更强）
         self.levels = 2              # 细分级数
         self.rows_per_level = 3      # 每级行数
         self.row_bias = 1.2          # 行距偏向缝线
         self.transition = TRANSITION_TRI
 
-        self.waves_big = 12          # 大周期：一圈的大波数
-        self.amp_big = 0.22          # 大波在自由边的幅度
+        self.waves_big = 12          # 大周期：一圈的褶片数
+        self.amp_big = 0.85          # 褶深：谷收拢掉整幅宽的比例（1 = 谷完全收到缝线）
         self.phase_big = 0.0
-        # 振幅随高度的增长指数：3 表示缝线附近几乎平、越到边缘起伏越强，
-        # 这才是一片片外翘的褶片（指数小则整条褶边都在起伏，像波纹）
-        self.big_power = 3.0
-        # 褶顶占的角度比例：0.5 = 褶顶与折痕过渡各半；越大褶片越宽。
-        self.peak_width = 0.5
-        # 折痕圆润度：0 = 尖 V 折痕（手作简化样例那种），1 = 很圆的过渡。
-        # 实际成品通常要圆润一些，默认 0.45。
-        self.crease_smooth = 0.45
+        # 褶深随高度的增长指数：1 = 褶缝从缝线起就一路敞到自由边，
+        # 每片褶是一个从缝线张开的扇面（手作样例就是这样）；
+        # 调大会把褶缝压到只在外缘出现，读起来像一圈浅花边。
+        self.big_power = 1.0
+        # 褶顶占的切向比例（占空比）：0.5 = 褶片与缝等宽；越大褶片越宽、缝越窄。
+        self.peak_width = 0.8
+        # 褶片饱满度：越大褶片越宽越饱满、片间折痕越清楚；
+        # 越小越接近柔和正弦（褶片连绵、圆滑）。默认 0.3。
+        self.crease_smooth = 0.3
         self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
         self.amp_small = 0.04
         self.phase_small = 0.0
@@ -66,7 +70,9 @@ class FrillParams:
 class BoundaryLoop:
     """任意闭合边界环的采样器。
 
-    points / tangents / drops：环顶点位置、沿环的正向切向、垂坠方向（单位向量）。
+    points / tangents / drops：环顶点位置、沿环的正向切向、生长方向（单位向量）。
+    生长方向 H 是切平面内垂直于边界、指向网格外的方向；另一轴 O = H×T̂ 就是
+    原面的法向，褶边的里外起伏加在 O 上。
     弧长参数化：u = 累积弧长比例。sample(u) 返回 (S, T, H) 与 CircleLoop 相同；
     sample_at(j) 返回第 j 个环顶点的 (S, T, H)，焊接首圈时用。
     """
@@ -226,15 +232,19 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
             o = (h[1] * t[2] - h[2] * t[1],
                  h[2] * t[0] - h[0] * t[2],
                  h[0] * t[1] - h[1] * t[0])
-            # 折裥：振幅沿**径向 h**，也就是里外波浪（俯视看边缘一进一出）。
-            # 注意 loop_frames 里 h 是径向、o = h×t 是竖直：
-            #   q_h 累加径向（外张），q_o 累加竖直（下垂）。
-            # 振幅必须加到 h 上才是里外起伏；加到 o 上会变成上下起伏。
-            d = a_big * big.pleat(j / n, p.peak_width, p.crease_smooth)
+            # 折裥：**整条褶边的伸展量**按波形缩放，而不是在轮廓外再叠一层偏移。
+            # 峰处 m=1，褶边保持整幅宽；谷处 m=1−amp，收拢回缝线附近，
+            # 于是两褶之间是一条窄缝、褶片本身是张开的扇形——这才是“褶”。
+            # （若改成在等宽花边边缘加正弦偏移，外轮廓永远是一圈等宽波浪，
+            #   俯视读起来是齿轮而不是褶片。）
+            # 振幅乘 v^big_power：缝线附近几乎不收拢，越到自由边褶越深。
+            wave_big = big.pleat(j / n, p.peak_width, p.crease_smooth)
+            m = 1.0 - 0.5 * a_big * (1.0 - wave_big)
             if small:
-                d += a_small * small.pleat(j / n, p.peak_width, p.crease_smooth)
-            kh = q_h + d
-            ko = q_o
+                wave_small = small.pleat(j / n, p.peak_width, p.crease_smooth)
+                m -= 0.5 * a_small * (1.0 - wave_small)
+            kh = q_h * m
+            ko = q_o * m
             new_verts.append((s[0] + kh * h[0] + ko * o[0],
                               s[1] + kh * h[1] + ko * o[1],
                               s[2] + kh * h[2] + ko * o[2]))

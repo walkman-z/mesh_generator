@@ -59,28 +59,30 @@ def frill_props(update=None):
             name="大周期数", default=_D.waves_big, min=1,
             description="大波一圈的数量，任何整数都有效，最多到环点数", **options),
         'amp_big': FloatProperty(
-            name="大波幅度", default=_D.amp_big, min=0.0, soft_max=1.0,
-            description="大波在自由边处的幅度", **options),
+            name="褶深", default=_D.amp_big, min=0.0, max=1.0,
+            description="两褶之间收拢的深度，按整幅褶边宽度的比例；"
+                        "1 时褶谷完全收回到缝线，0 时是平直的等宽边", **options),
         'phase_big': FloatProperty(
             name="大波相位 (°)", default=_D.phase_big, min=-360.0, max=360.0, **options),
         'big_power': FloatProperty(
-            name="大波增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
-            description="幅度从缝线到自由边的增长曲线", **options),
+            name="褶深增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
+            description="褶深从缝线到自由边的增长曲线；越大缝线附近越平整", **options),
         'crease_smooth': FloatProperty(
-            name="折痕圆润度", default=_D.crease_smooth, min=0.0, max=1.0,
-            description="0 是尖 V 折痕（简单折裥）；越大折痕越圆润，接近布料实际形态",
+            name="褶片饱满度", default=_D.crease_smooth, min=0.0, max=1.0,
+            description="越大褶片越宽越饱满、片间折痕越清楚；越小越接近柔和正弦，褶片连绵圆滑",
             **options),
         'peak_width': FloatProperty(
-            name="褶顶占宽", default=_D.peak_width, min=0.15, max=0.88,
-            description="波峰在环向上占的比例：0.5 是等宽余弦；越大波峰越宽、波谷越窄，"
-                        "两者都保持圆润，交界处形成尖折痕（折裥效果）", **options),
+            name="褶顶占宽", default=_D.peak_width, min=0.15, max=0.85,
+            description="褶顶在环向上占的比例（占空比）：0.5 时褶顶与褶谷等宽、形状相同；"
+                        "越大褶顶越宽、褶谷越窄", **options),
         'waves_small': IntProperty(
             name="小周期数", default=_D.waves_small, min=0,
             description="细褶一圈的数量，0 不加；最多到环点数的 2 倍；只出现在第二次细分之后",
             **options),
         'amp_small': FloatProperty(
-            name="小波幅度", default=_D.amp_small, min=0.0, soft_max=1.0,
-            description="小波在自由边处的幅度；方向与大波垂直，在褶边面内沿坡向", **options),
+            name="小波幅度", default=_D.amp_small, min=0.0, max=1.0,
+            description="叠在大褶上的细褶深度，同样按整幅宽度的比例、只出现在第二次细分之后",
+            **options),
         'phase_small': FloatProperty(
             name="小波相位 (°)", default=_D.phase_small, min=-360.0, max=360.0, **options),
         'jitter': FloatProperty(

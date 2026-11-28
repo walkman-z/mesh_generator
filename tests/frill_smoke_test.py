@@ -15,7 +15,10 @@ print("== 数学层 ==")
 # 一个 24 点圆环 + 垂坠方向 -Z
 n = 24
 points = [(math.cos(2*math.pi*i/n)*3, math.sin(2*math.pi*i/n)*3, -1.0) for i in range(n)]
-tangents, drops = frill_math.loop_frames(points, [[(0.3, 0, 1)]]*n)   # 真实感：面朝斜上
+# 真实输入：圆柱侧壁下缘，每个环点的相邻面法向就是径向朝外。
+# （以前这里给的是整片恒定法向，不是真实场景，会把生长方向与面法向的语义弄反。）
+radial_n = [[(math.cos(2*math.pi*i/n), math.sin(2*math.pi*i/n), 0.0)] for i in range(n)]
+tangents, drops = frill_math.loop_frames(points, radial_n)
 print("  loop_frames: 切向首项", tuple(round(x,3) for x in tangents[0]), "垂坠首项", tuple(round(x,3) for x in drops[0]))
 loop = frill_math.BoundaryLoop(points, tangents, drops)
 p = frill_math.FrillParams()
@@ -60,62 +63,76 @@ lens = [math.dist(pts2[j], pts2[(j+1)%n]) for j in range(n)]
 assert abs(min(lens) - max(lens)) > 0.01, "测试环应当不均匀"
 print("  不均匀环构造 OK，弧长参数化由 sample(u) 分担（采样密集时自然均匀）")
 
-print("== 折裥波形（圆顶褶片 + 可调圆润度折痕 + v³ 振幅增长）==")
+print("== 折裥波形（峰谷同形、占空比可调、周期数精确）+ v³ 振幅增长 ==")
 from mesh_generator.ruffle_math import _Wave
 import random as _random
 N_S = 4096
-def pleat_stats(peak_share, smooth):
-    w = _Wave(4, 0.0, 0.0, _random.Random(0))
-    vals = [w.pleat(i / N_S, peak_share, smooth) for i in range(N_S)]
+
+
+def profile(peak_share, smooth, count=4):
+    w = _Wave(count, 0.0, 0.0, _random.Random(0))
+    return [w.pleat(i / N_S, peak_share, smooth) for i in range(N_S)]
+
+
+def stats(peak_share, smooth, count=4):
+    vals = profile(peak_share, smooth, count)
     peak = sum(1 for v in vals if v > 0.9) / N_S
     trough = sum(1 for v in vals if v < -0.9) / N_S
+    duty = sum(1 for v in vals if v > 0.0) / N_S
     sl = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
     sharp = max(abs(sl[i + 1] - sl[i]) for i in range(len(sl) - 1))
-    return peak, trough, sharp, min(vals), max(vals)
+    return peak, trough, duty, sharp, min(vals), max(vals)
 
-# 1) 幅度始终 ±1（与圆润度无关）
+
+# 1) 幅度始终 ±1（与圆润度、占空比无关）
 for sm in (0.0, 0.45, 1.0):
-    pk, tr, sh, lo, hi = pleat_stats(0.5, sm)
-    assert abs(lo + 1.0) < 0.01 and abs(hi - 1.0) < 0.01,         f"smooth={sm} 时幅度应满幅 ±1：{lo:.3f}..{hi:.3f}"
+    for pw in (0.3, 0.5, 0.7):
+        _, _, _, _, lo, hi = stats(pw, sm)
+        assert abs(lo + 1.0) < 0.01 and abs(hi - 1.0) < 0.01, \
+            f"peak={pw} smooth={sm} 时幅度应满幅 ±1：{lo:.3f}..{hi:.3f}"
 
-# 2) 圆润度越大，折痕越圆（斜率跳变变小）、折痕谷越宽
-sharp_list = []
-trough_list = []
+# 2) 峰与谷形状相同：peak_share=0.5 时两者平台宽度一致（同一曲线镜像）
 for sm in (0.0, 0.45, 1.0):
-    pk, tr, sh, lo, hi = pleat_stats(0.5, sm)
-    sharp_list.append(sh)
-    trough_list.append(tr)
-# smooth=0 的折痕是尖的；一旦有圆润度就降到极低（后者再增大差别很小）
-assert sharp_list[0] > sharp_list[1] * 100,     f"圆润度没让折痕明显变圆：{sharp_list[0]:.2e} -> {sharp_list[1]:.2e}"
-assert sharp_list[1] < 1e-4 and sharp_list[2] < 1e-4, f"圆润后折痕仍不够平滑：{sharp_list}"
-assert trough_list[0] < trough_list[1] < trough_list[2],     f"圆润度没让折痕谷变宽：{trough_list}"
+    pk, tr, _, _, _, _ = stats(0.5, sm)
+    assert abs(pk - tr) < 0.01, f"smooth={sm} 时峰谷形状不同：峰 {pk:.3f} 谷 {tr:.3f}"
 
-# 3) 圆润度让折痕谷显著变宽（尖 V → 宽缓低谷），峰顶仍保持圆形。
-#    实测：峰顶略收窄（20%→13%），但峰顶附近二阶差分只增约 2 倍——
-#    是有曲率的圆顶，不是被压成尖角或平台。
-pk0, tr0_, sh0, _, _ = pleat_stats(0.5, 0.0)
-pk1, tr1_, sh1, _, _ = pleat_stats(0.5, 0.45)
-assert tr1_ > tr0_ * 3, f"圆润度应显著加宽折痕谷：{tr0_:.3f} -> {tr1_:.3f}"
-assert pk1 > 0.08, f"峰顶被压得太窄（应仍是圆顶）：{pk1:.3f}"
-def crest_curvature(smooth):
-    w = _Wave(4, 0.0, 0.0, _random.Random(0))
-    v = [w.pleat(i / N_S, 0.5, smooth) for i in range(N_S)]
-    d2 = [abs(v[i + 1] - 2 * v[i] + v[i - 1]) for i in range(1, N_S - 1)]
-    pi_ = max(range(len(v)), key=lambda i: v[i])
-    near = d2[max(0, pi_ - 30):pi_ + 30]
-    return max(near) if near else 0.0
-c0, c1 = crest_curvature(0.0), crest_curvature(0.45)
-assert c1 < c0 * 10, f"峰顶不该变成尖角：{c0:.2e} -> {c1:.2e}"
+# 3) 褶顶占宽是真正的占空比：v>0 的比例约等于 peak_share
+for pw in (0.3, 0.5, 0.7):
+    _, _, duty, _, _, _ = stats(pw, 0.45)
+    assert abs(duty - pw) < 0.02, f"占空比不对：peak={pw} 实测 {duty:.3f}"
 
-# 4) 振幅按 v^big_power 增长：缝线附近平、边缘才起褶
+# 4) 饱满度越大，宽而饱满的褶片越多、折痕越陡；越小越接近正弦
+wide, sharp = [], []
+for sm in (0.0, 0.45, 1.0):
+    pk, tr, _, sh, _, _ = stats(0.5, sm)
+    wide.append(pk + tr)
+    sharp.append(sh)
+assert wide[0] < wide[1] < wide[2], f"饱满度没让褶片变宽：{wide}"
+assert sharp[0] < sharp[1] < sharp[2], f"饱满度没让折痕变陡：{sharp}"
+# 处处光滑：二阶差分有界（没有尖点，tanh 复合正弦是 C∞）
+for sm in (0.0, 0.45, 1.0):
+    vals = profile(0.5, sm)
+    d2 = max(abs(vals[i + 1] - 2 * vals[i] + vals[i - 1]) for i in range(1, N_S - 1))
+    assert d2 < 0.05, f"smooth={sm} 波形出现尖点（二阶差分 {d2:.4f}）"
+
+# 5) 周期数精确：正峰个数必须等于 count（这是“调周期数没效果”那次的回归）
+for cnt in (4, 8, 14, 48):
+    vals = profile(0.5, 0.45, cnt)
+    peaks = sum(1 for i in range(N_S)
+                if vals[i] > 0.5 and vals[i] >= vals[i - 1] and vals[i] > vals[(i + 1) % N_S])
+    assert peaks == cnt, f"count={cnt} 时实测 {peaks} 个峰"
+
+# 6) 褶深随 v^big_power 增长；默认要接近样例：褶瓣从缝线起就张开
 p_chk = frill_math.FrillParams()
-assert p_chk.big_power >= 2.5, "big_power 默认应较大（缝线附近平整，边缘才起褶）"
+assert 0.8 <= p_chk.amp_big <= 1.0, "褶深默认应接近满幅（谷收拢到缝线）"
+assert p_chk.big_power <= 1.5, "big_power 默认应接近 1（褶缝从缝线一路敞到外缘）"
 pts_s = [(math.cos(2*math.pi*i/n)*3, math.sin(2*math.pi*i/n)*3, 0.0) for i in range(n)]
-tg_s, dp_s = frill_math.loop_frames(pts_s, [[(0.0, 0.0, 1.0)]]*n)
+radial_s = [[(math.cos(2*math.pi*i/n), math.sin(2*math.pi*i/n), 0.0)] for i in range(n)]
+tg_s, dp_s = frill_math.loop_frames(pts_s, radial_s)
 lp_s = frill_math.BoundaryLoop(pts_s, tg_s, dp_s)
 p_r = frill_math.FrillParams()
-p_r.levels = 3; p_r.rows_per_level = 3; p_r.waves_big = 10; p_r.amp_big = 0.34
-p_r.waves_small = 0
+p_r.levels = 3; p_r.rows_per_level = 3; p_r.waves_big = 10; p_r.amp_big = 0.7
+p_r.waves_small = 0; p_r.big_power = 3.0
 nv_r, _ = frill_math.build_frill(lp_s, p_r, list(range(n)), n, _random.Random(0), {})
 per_r, total_r = p_r.rows_per_level, p_r.levels * p_r.rows_per_level
 rows = []
@@ -126,12 +143,37 @@ for kk in range(1, total_r + 1):
 def spread(row):
     rr = [math.hypot(v[0], v[1]) for v in row]
     return max(rr) - min(rr)
-# 第一行在 v=1/9 处，v³ 已很小但仍有少量起伏（且叠了出张角的几何投影）
-assert spread(rows[0]) < 0.10 * spread(rows[-1]),     f"第一行应明显小于末行：{spread(rows[0]):.4f} vs 末行 {spread(rows[-1]):.4f}"
+# 第一行在 v=1/9 处，v³ 已很小但仍有少量收拢（且叠了外张角的几何投影）
+assert spread(rows[0]) < 0.10 * spread(rows[-1]), \
+    f"第一行应明显小于末行：{spread(rows[0]):.4f} vs 末行 {spread(rows[-1]):.4f}"
 assert spread(rows[-1]) > 0.2, f"末行起伏过小：{spread(rows[-1]):.4f}"
-print(f"  幅度 ±1；圆润度使折痕斜率 {sharp_list[0]:.2e}→{sharp_list[2]:.2e}、谷宽 "
-      f"{trough_list[0]*100:.1f}%→{trough_list[2]*100:.1f}%，圆顶不变；"
-      f"末行起伏 {spread(rows[-1]):.3f}（首行 {spread(rows[0]):.4f}） ✓")
+# 褶是“整条轮廓按波形收缩”：自由边最内点应远小于整幅外张半径。
+# 外张 90°、宽度 0.55、褶深 0.7 时，谷收到整幅的 30%，即 r≈3+0.17。
+rr_last = [math.hypot(v[0], v[1]) for v in rows[-1]]
+assert min(rr_last) < 3.0 + 0.25 * 0.55, \
+    f"褶谷没有收拢回缝线附近：最内 r={min(rr_last):.3f}（应接近 3.0）"
+# 褶的主方向必须是径向（里外）：波峰处的半径要明显大于波谷处。
+# 直接按每个末行顶点的环向相位算波形再分组比较——这与收缩模型无关，
+# 也正好守住以前“振幅加错轴、褶只上下抖、半径不随波形变”的回归。
+def wave_corr(row, p_):
+    w_ = _Wave(p_.waves_big, p_.phase_big, 0.0, _random.Random(0))
+    hi_r, lo_r = [], []
+    for co in row:
+        u = (math.atan2(co[1], co[0]) % (2 * math.pi)) / (2 * math.pi)
+        g = w_.pleat(u, p_.peak_width, p_.crease_smooth)
+        r = math.hypot(co[0], co[1])
+        if g > 0.5:
+            hi_r.append(r)
+        elif g < -0.5:
+            lo_r.append(r)
+    return sum(hi_r) / len(hi_r), sum(lo_r) / len(lo_r)
+
+peak_r, valley_r = wave_corr(rows[-1], p_r)
+assert peak_r - valley_r > 0.1, \
+    f"波峰与波谷的半径几乎相同（{peak_r:.3f} vs {valley_r:.3f}）：褶没有长在径向上"
+print(f"  幅度 ±1、峰谷同形、占空比=peak_width；饱满度使褶片宽 {wide[0]:.2f}→{wide[2]:.2f}、"
+      f"折痕斜率 {sharp[0]:.2e}→{sharp[2]:.2e}；周期数 4/8/14/48 精确；"
+      f"末行 r {min(rr_last):.2f}..{max(rr_last):.2f}（褶谷收拢到缝线） ✓")
 
 print("== 编辑模式生成 + 重挂零破坏 ==")
 mesh = bpy.data.meshes.new("base")
@@ -300,11 +342,21 @@ def make_cylinder(name, reverse_ring, n=12):
     bpy.context.scene.collection.objects.link(o)
     return o
 
-def winding_check(o, tag):
+def winding_check(o, tag, n0=12):
+    """褶边必须与原网格同向：
+
+    1) 每条内部边的两个相邻面绕向相反（否则有面被翻）；
+    2) 缝线边（一侧是原网格面、一侧含新顶点）两侧的面法向同半球——
+       这才是用户看得见的“法线反转”，且不依赖整张开放曲面的全局朝向。
+    （不用 recalc_face_normals 比对：它是启发式，对“筒壁+外翻平边”这种开放
+    曲面可能把**所有**面一起翻，连原网格的圆柱面也翻，判不出缝线处是否同向。）
+    """
     me = o.data
     b = bmesh.new(); b.from_mesh(me)
     b.faces.ensure_lookup_table(); b.edges.ensure_lookup_table()
+    b.normal_update()
     same = 0
+    seam_edges = 0
     for e in b.edges:
         if len(e.link_faces) != 2:
             continue
@@ -318,17 +370,16 @@ def winding_check(o, tag):
         a, bb = d_of(f0), d_of(f1)
         if a is not None and bb is not None and a == bb:
             same += 1
+        # 缝线边：一侧的面全是原网格顶点（< 2·n0），另一侧含新顶点
+        orig0 = all(v.index < 2 * n0 for v in f0.verts)
+        orig1 = all(v.index < 2 * n0 for v in f1.verts)
+        if orig0 != orig1:
+            seam_edges += 1
+            dot = f0.normal.normalized().dot(f1.normal.normalized())
+            assert dot > 0.0, f"[{tag}] 缝线处两侧面法向反向（dot={dot:.3f}）"
     b.free()
     assert same == 0, f"[{tag}] 有 {same} 条边的相邻面绕向相同（法线会翻转）"
-    # recalc 后不该有面被翻：说明褶边与原网格朝向一致
-    copy_me = me.copy()
-    b2 = bmesh.new(); b2.from_mesh(copy_me)
-    bmesh.ops.recalc_face_normals(b2, faces=b2.faces[:])
-    b2.to_mesh(copy_me); b2.free(); copy_me.update()
-    flipped = sum(1 for pa, pb in zip(me.polygons, copy_me.polygons)
-                  if pa.normal.dot(pb.normal) < 0)
-    bpy.data.meshes.remove(copy_me)
-    assert flipped == 0, f"[{tag}] 有 {flipped} 个面朝向与原网格相反"
+    assert seam_edges == n0, f"[{tag}] 缝线边 {seam_edges} 条，应为 {n0}"
 
 for rev in (False, True):
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
