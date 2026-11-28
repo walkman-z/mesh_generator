@@ -93,6 +93,9 @@ def _internal_props():
         'is_generated': BoolProperty(default=False, options={'HIDDEN'}),
         'rebuild_error': StringProperty(default="", options={'HIDDEN'}),
         'vertex_base': IntProperty(default=0, options={'HIDDEN'}),
+        'expected_count': IntProperty(
+            default=0, options={'HIDDEN'},
+            description="上次重建后的总顶点数；两次重挂之间它变了说明用户动过网格"),
         'loop_data': StringProperty(default="", options={'HIDDEN'}),
     }
 
@@ -155,12 +158,15 @@ def read_boundary_loop(context):
 
 
 def _loop_of(obj, settings):
-    """恢复环采样器与 seam 索引；失败返回 (None, None, 提示)。
+    """恢复环采样器与 seam 顶点；失败返回 (None, None, None, 提示)。
 
     编辑模式下必须对 bmesh 校验：未提交的改动（删点、移点）不在 mesh.vertices 里，
     对后者校验会漏判失效。
-    返回 (loop, indices, normals, 提示)：normals 由调用方决定要不要用（编辑模式
-    的 bmesh 校验顺手取了法向，避免再建一次）。
+
+    索引只在生成的那一刻有意义：编辑模式下 bmesh 的索引表随每次取用重建
+    （尤其是别处有物体增删几何之后），记录的索引未必还对应同一个顶点。
+    所以环顶点的身份按**坐标**认：返回的 seam 是坐标吻合的顶点当前的索引。
+    返回 (loop, seam_indices, normals, 提示)。
     """
     import json
     try:
@@ -175,25 +181,27 @@ def _loop_of(obj, settings):
     if not in_edit:
         bm.from_mesh(me)
     bm.verts.ensure_lookup_table()
-    if max(indices) >= len(bm.verts):
-        if not in_edit:
-            bm.free()
-        return None, None, None, "原网格顶点已变化，褶边关联失效；请解除后重新生成"
-    for idx, co in zip(indices, points):
-        v = bm.verts[idx]
-        if any(abs(v.co[k] - co[k]) > 1e-6 for k in range(3)):
+
+    # 按坐标认顶点：记录的每个环点必须能在当前网格里找到坐标一致的顶点。
+    # 环点顺序保持记录顺序；找不到即判定失效（环被移动/删除）。
+    # 用精确键（6 位小数）查表，O(n+m)；用户动过环点就应判失效，不做容差糊弄。
+    lookup = {}
+    for v in bm.verts:
+        lookup.setdefault((round(v.co.x, 6), round(v.co.y, 6), round(v.co.z, 6)), v)
+    seam, normals = [], []
+    for co in points:
+        v = lookup.get((round(co[0], 6), round(co[1], 6), round(co[2], 6)))
+        if v is None:
             if not in_edit:
                 bm.free()
             return None, None, None, "原网格顶点位置已变化，褶边关联失效；请解除后重新生成"
-    # 相邻面法向从当前网格重取（用户可能只动了别处，环没动）
-    normals = []
-    for idx in indices:
-        ns = [tuple(f.normal) for f in bm.verts[idx].link_faces]
+        seam.append(v.index)
+        ns = [tuple(f.normal) for f in v.link_faces]
         normals.append(ns or [(0.0, 0.0, 1.0)])
     if not in_edit:
         bm.free()
     tangents, drops = loop_frames(points, normals)
-    return BoundaryLoop(points, tangents, drops), indices, normals, ""
+    return BoundaryLoop(points, tangents, drops), seam, normals, ""
 
 
 def regenerate(obj):
@@ -239,19 +247,30 @@ def regenerate(obj):
     bm.faces.ensure_lookup_table()
     bm.verts.ensure_lookup_table()
 
-    # 删旧褶边：面与顶点两处都用“顶点属于 seam 之外、且不在环上”判别。
-    # seam 顶点属于用户的原网格，绝不能删。判别用 Python 对象身份（id 集合），
-    # 不用顶点索引：编辑模式下 bmesh 索引随删改重排，vertex_base 只是生成时
-    # 的一个快照数，两次重挂之间用户在别处动过网格后并不可靠。
+    # 顶点数校验：两次重挂之间用户若加/删了几何，顶点数会变。此时不能按
+    # “索引 >= vertex_base”删——那会把用户新加的几何当成褶边删掉（静默丢数据）。
+    if settings.expected_count and len(bm.verts) != settings.expected_count:
+        settings.rebuild_error = (
+            "原网格的顶点数已变化（加过或删过几何），为免误删不重挂；"
+            "请解除关联后重新生成")
+        if not in_edit:
+            bm.free()
+        return False
+
+    # 删旧褶边：按“坐标是否属于原网格”判别，不含任何索引假设。
+    # 首次生成时记下了原网格所有顶点的坐标；不在这个集合里的顶点就是褶边的，
+    # 它们参与的面就是旧褶边面。原网格顶点（含 seam）一个都不动。
     seam_verts = [bm.verts[i] for i in seam]
-    seam_ids = set(id(v) for v in seam_verts)
     base = settings.vertex_base
-    old_faces = [f for f in bm.faces
-                 if any(v.index >= base and id(v) not in seam_ids for v in f.verts)]
+    import json
+    orig_keys = set(tuple(co) for co in json.loads(settings.loop_data).get("orig", []))
+    def is_frill_vert(v):
+        return tuple(round(c, 6) for c in v.co) not in orig_keys
+    old_faces = [f for f in bm.faces if any(is_frill_vert(v) for v in f.verts)]
     for f in old_faces:
         bm.faces.remove(f)
     bm.verts.ensure_lookup_table()
-    for v in [v for v in bm.verts if v.index >= base and id(v) not in seam_ids]:
+    for v in [v for v in bm.verts if is_frill_vert(v)]:
         bm.verts.remove(v)
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
@@ -288,6 +307,7 @@ def regenerate(obj):
         bm.to_mesh(me)
         bm.free()
         me.update()
+    settings.expected_count = base + total
     settings.rebuild_error = ""
     return True
 
@@ -327,16 +347,18 @@ class MESHGEN_OT_add_frill(Operator):
             live.detach(obj, *panels._ATTRS)
             self.report({'INFO'}, "已解除该物体的生成器参数关联（避免整块重建抹掉褶边）")
 
-        # 把算子参数存到物体上并记录环。vertex_base 是“新增顶点编号的起点”，
-        # 编辑模式下未提交的 bmesh 顶点不在 mesh.vertices 里，必须数 bmesh
+        # 把算子参数存到物体上并记录环。同时记下原网格全部顶点的坐标：
+        # 重挂时靠“坐标是否属于原网格”判别要删的褶边，不依赖顶点索引
+        # （编辑模式 bmesh 索引随取用重排，索引快照不可靠）。
         import bmesh as _bmesh
         import json
         bm = _bmesh.from_edit_mesh(obj.data)
-        n_existing = len(bm.verts)
+        orig = [tuple(round(c, 6) for c in v.co) for v in bm.verts]
         for name in FrillParams.__slots__:
             setattr(settings, name, getattr(self, name))
-        settings.vertex_base = n_existing
-        settings.loop_data = json.dumps({"indices": indices, "points": points})
+        settings.vertex_base = len(bm.verts)
+        settings.loop_data = json.dumps({"indices": indices, "points": points,
+                                         "orig": orig})
         settings.is_generated = True
 
         if not regenerate(obj):

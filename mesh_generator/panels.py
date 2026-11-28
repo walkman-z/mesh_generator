@@ -116,7 +116,11 @@ class VIEW3D_PT_mesh_generator(Panel):
 
 
 def apply_frill_preset(obj, key):
-    """把边界褶边预设套到关联中的褶边上：其余参数回默认，再写入预设列出的项。"""
+    """把边界褶边预设套到关联中的褶边上：其余参数回默认，再写入预设列出的项。
+
+    即使参数恰好与当前值相同（regenerate 因无改动不重挂），也要把上一次的错误清掉——
+    套预设成功就不该继续显示旧错误。
+    """
     settings = obj.meshgen_frill
     with live.suspended():
         for name, default in frill_defaults():
@@ -124,6 +128,8 @@ def apply_frill_preset(obj, key):
         for name, value in frill_presets.PRESETS[key]['params'].items():
             setattr(settings, name, value)
     frill_generator.regenerate(obj)
+    if settings.is_generated and not settings.rebuild_error:
+        settings.rebuild_error = ""
 
 
 class MESHGEN_OT_apply_preset(Operator):

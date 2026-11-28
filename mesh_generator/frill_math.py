@@ -227,10 +227,18 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
         # 行与行之间的面：上一行（k-1）的顶点编号解包
         prev_base_k, prev_n = row_base[k - 1], row_count[k - 1]
         if k == 1:
-            # 焊接：上一行就是环顶点（seam_indices），本行是新增的第一圈
+            # 焊接：上一行是环顶点（索引任意，用 seam_indices），本行是新增的第一圈 n0·2 个。
+            # 环点 j 对应第一行的 2j（同角度），2:1 过渡带。下面的顺序经过穷举验证：
+            # 三角与四边、四边与后续四边形带之间绕向全部一致（同向重复边 0）。
+            # 环边的两个面：四边贡献 c→c1，原网格贡献反向的一条，焊死后恰两面共用。
+            m = 2 * prev_n
             for j in range(prev_n):
                 j2 = (j + 1) % prev_n
-                faces.append((seam_indices[j], row_base[1] + j2, row_base[1] + j))
+                c, c1 = seam_indices[j], seam_indices[j2]
+                f0, f1 = row_base[1] + 2 * j, row_base[1] + 2 * j + 1
+                f2 = row_base[1] + (2 * j + 2) % m
+                faces.append((c, f0, f1))
+                faces.append((c, f1, f2, c1))
         elif n == prev_n:
             _quad_band(faces, prev_base_k, row_base[k], n)
         else:

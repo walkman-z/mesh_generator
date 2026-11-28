@@ -31,6 +31,23 @@ assert len(verts) == exp, "顶点数估算不符"
 weld = [f for f in faces if sum(1 for i in f if i < 100) == 1]
 assert len(weld) == n, f"焊接面应有 {n} 个（每个恰含 1 个环顶点），实际 {len(weld)}"
 print("  首圈焊接 OK：每个焊接面恰含 1 个环顶点（seam）+ 2 个新顶点")
+# 绕向：同一条边被两个面共用时方向必须相反；环向跨度不能超过两个环段
+directed = {}
+for f in faces:
+    for k in range(len(f)):
+        e = (f[k], f[(k + 1) % len(f)])
+        directed[e] = directed.get(e, 0) + 1
+assert not [e for e, c in directed.items() if c > 1], "存在同向重复边（相邻面绕向不一致）"
+for f in faces:
+    ring_v = [i for i in f if i < 100]
+    if len(ring_v) == 1 and len(f) == 3:
+        a = 2 * math.pi * ring_v[0] / n
+        for i in f:
+            if i >= 100:
+                b = 2 * math.pi * ((i - 100) % (2 * n)) / (2 * n)
+                d = abs((b - a + math.pi) % (2 * math.pi) - math.pi)
+                assert d <= 2 * math.pi / n * 2.2, "焊接三角跨了半个环（面被拧了）"
+print("  焊接带绕向一致、无跨环三角 ✓")
 new_face_count = len([f for f in faces if any(i >= 100 for i in f)])
 print(f"  含新顶点的面 {new_face_count}；总面 {len(faces)}（应 {n} 焊接 + 其余褶边）")
 # 弧长参数化：非均匀点距也均匀
@@ -114,6 +131,54 @@ assert "失效" in s.rebuild_error, f"没有按预期报失效: {s.rebuild_error
 n_after_fail = (len(mesh.vertices), len(mesh.polygons))
 print("  删 base 顶点后调参：rebuild_error =", s.rebuild_error[:20] + "…；网格未被动 ✓")
 
+print("== 误删防护（用户在别处加几何）==")
+# 重新来一个干净物体：生成褶边，然后在上缘加几何，再调参应被拒绝
+mesh_b = bpy.data.meshes.new("guard")
+ground_b = [(x/5*4-2, y/5*4-2, 0.0) for y in range(6) for x in range(6)]
+gfaces_b = [(y*6+x, y*6+x+1, (y+1)*6+x+1, (y+1)*6+x) for y in range(5) for x in range(5)]
+mesh_b.from_pydata(ground_b, [], gfaces_b); mesh_b.update()
+obj_b = bpy.data.objects.new("guard", mesh_b)
+bpy.context.scene.collection.objects.link(obj_b)
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')      # 从上一个用例的编辑模式里退出来
+bpy.context.view_layer.objects.active = obj_b
+bpy.ops.object.mode_set(mode='EDIT')
+bm_g = bmesh.from_edit_mesh(mesh_b)
+top_g, bot_g = [], []
+for i in range(n):
+    th = 2*math.pi*i/n
+    top_g.append(bm_g.verts.new((math.cos(th)*3, math.sin(th)*3, 0.0)))
+    bot_g.append(bm_g.verts.new((math.cos(th)*3, math.sin(th)*3, -1.0)))
+for i in range(n):
+    j = (i+1) % n
+    bm_g.faces.new((top_g[i], top_g[j], bot_g[j], bot_g[i]))
+bmesh.update_edit_mesh(mesh_b)
+bm_g = bmesh.from_edit_mesh(mesh_b)
+bm_g.edges.ensure_lookup_table()
+for e in bm_g.edges:
+    e.select = (e.verts[0].co.z < -0.5 and e.verts[1].co.z < -0.5)
+bmesh.update_edit_mesh(mesh_b)
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+sg = obj_b.meshgen_frill
+assert sg.rebuild_error == ""
+# 用户在上方加几何（环没动）
+bm_g = bmesh.from_edit_mesh(mesh_b)
+bm_g.verts.ensure_lookup_table()
+extra = [bm_g.verts.new((math.cos(2*math.pi*i/10)*2, math.sin(2*math.pi*i/10)*2, 2.0)) for i in range(10)]
+for i in range(10):
+    j = (i+1) % 10
+    bm_g.faces.new((extra[i], extra[j], bm_g.verts.new((0, 0, 3.0))))
+bmesh.update_edit_mesh(mesh_b)
+bm_g = bmesh.from_edit_mesh(mesh_b)
+count_before = len(bm_g.verts)
+sg.amp_big = 0.4
+bm_g = bmesh.from_edit_mesh(mesh_b)
+assert "顶点数已变化" in sg.rebuild_error, f"没有拒绝: {sg.rebuild_error}"
+assert len(bm_g.verts) == count_before, f"用户几何被删了: {count_before} -> {len(bm_g.verts)}"
+print(f"  用户加几何后调参被拒、几何完好（{count_before} 顶点）✓")
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.data.objects.remove(obj_b, do_unlink=True)
+
 print("== 预设 ==")
 from mesh_generator import panels as panels_mod, frill_presets
 # 预设前先把网格恢复：用另一条干净的环重新生成
@@ -122,6 +187,8 @@ ground2 = [(x/5*4-2, y/5*4-2, 0.0) for y in range(6) for x in range(6)]
 gfaces2 = [(y*6+x, y*6+x+1, (y+1)*6+x+1, (y+1)*6+x) for y in range(5) for x in range(5)]
 mesh2.from_pydata(ground2, [], gfaces2); mesh2.update()
 bpy.data.objects.remove(obj, do_unlink=True)
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')      # 上一个用例可能还停在编辑模式
 obj2 = bpy.data.objects.new("base2", mesh2)
 bpy.context.scene.collection.objects.link(obj2)
 bpy.context.view_layer.objects.active = obj2
@@ -137,17 +204,14 @@ for i in range(n):
     bm4.faces.new((top4[i], top4[j], bot4[j], bot4[i]))
 bmesh.update_edit_mesh(mesh2)
 bm4 = bmesh.from_edit_mesh(mesh2)
-for v in bm4.verts: v.select = False
-bmesh.update_edit_mesh(mesh2)
-bm4 = bmesh.from_edit_mesh(mesh2)
-bset = set(id(v) for v in bot4)
-for v in bm4.verts:
-    if id(v) in bset: v.select = True
+bm4.edges.ensure_lookup_table()
+for e in bm4.edges:
+    e.select = (e.verts[0].co.z < -0.5 and e.verts[1].co.z < -0.5)   # 下缘一圈
 bmesh.update_edit_mesh(mesh2)
 assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
 s2 = obj2.meshgen_frill
 for key, meta in frill_presets.PRESETS.items():
-    assert panels_mod.apply_frill_preset(obj2, key) is None or True
+    panels_mod.apply_frill_preset(obj2, key)
     want = meta['params']
     for k, val in want.items():
         got = getattr(s2, k)
