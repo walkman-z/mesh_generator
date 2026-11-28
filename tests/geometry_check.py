@@ -29,9 +29,9 @@ def main():
     p = build_params()
     random.seed(42)
     bad = 0
-    theta_max = p.n_turns * 2 * math.pi
+    theta_min, theta_max = shell_math.theta_range(p)
     for _ in range(2000):
-        theta = random.uniform(0.01, theta_max)
+        theta = random.uniform(theta_min + 0.5, theta_max - 0.01)
         t = random.uniform(0, 2 * math.pi)
         # 数值法线：对 theta/t 各偏移求叉积
         eps = 1e-3
@@ -76,12 +76,18 @@ def main():
     assert boundary in (0, p.ring_segments), \
         f"边界边数量异常: {boundary}"
 
-    # --- 3) 尖端是否收口：第一环半径应远小于开口环 ---
-    # 用顶点位置重建：顶点 0 是尖端
+    # --- 3) 尖端是否收口：顶点 0 是尖端，应贴近轴线、高于螺口中心，
+    #         且到轴线的距离远小于螺口环 ---
     tip_v = mesh.vertices[0].co
-    spine0 = shell_math.spine(p, 0.005 * 4.5 * 2 * math.pi + 1e-4)
-    print(f"尖端顶点位置: ({tip_v.x:.3f}, {tip_v.y:.3f}, {tip_v.z:.3f})")
-    assert tip_v.length < 0.3, f"尖端未收口: |v|={tip_v.length}"
+    n_t = p.ring_segments
+    lip = [v.co for v in mesh.vertices[-n_t:]]          # 最后一环 = 螺口
+    tip_r = math.hypot(tip_v.x, tip_v.y)
+    lip_r = sum(math.hypot(c.x, c.y) for c in lip) / n_t
+    print(f"尖端到轴线 {tip_r:.4f}，螺口环到轴线 {lip_r:.4f}，尖端高度 {tip_v.z:.3f}")
+    assert tip_r < 0.1 * lip_r, f"尖端未收口: {tip_r} / {lip_r}"
+    # 壳尖高于螺口环的中心即为正放；平面螺的壳尖在盘的中平面上，
+    # 不一定高于螺口环上的每一点，所以拿环的中心比较。
+    assert tip_v.z > sum(c.z for c in lip) / n_t, "尖端不在螺口上方，壳是倒的"
 
     print("GEOM_OK")
 

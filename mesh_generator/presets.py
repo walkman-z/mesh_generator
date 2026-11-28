@@ -1,47 +1,54 @@
 """典型贝壳预设：一键套用参数组合。
 
-预设值参考真实贝壳形态（蝾螺/Turbo、芋螺/Conus、蛾螺/Whelk、
-蜗牛/Helix）目测特征调校，非精确物种复刻。
+预设值参考真实贝壳的形态目测调校，不是精确的物种复刻。
+厚度比与螺距一律自动求出（设为 0），壳形主要由三个量决定：
+每圈增长率、截面高宽比、螺环叠压率。
 """
 
 PRESETS = {
     'TURBO': {
-        'label': "蝾螺 (Turbo)",
-        'desc': "圆球状厚壳，螺层圆凸",
+        'label': "蝾螺",
+        'desc': "矮螺塔，体螺层大，带肋",
         'params': dict(
-            a=1.0, growth=1.75, n_turns=4.0, pitch=0.30,
-            whorl_ratio=0.55, shape='APERTURE', ellipse_ratio=0.80,
-            aperture_pinch=0.18, tilt_deg=10.0,
-            profile='RIBBED', rib_amplitude=0.07, rib_count=7,
+            growth=1.32, n_turns=6.5, ellipse_ratio=2.1, whorl_overlap=0.22,
+            tilt_deg=10.0,
+            profile='RIBBED', rib_amplitude=0.05, rib_count=9,
         ),
     },
     'CONUS': {
-        'label': "芋螺 (Conus)",
-        'desc': "纺锤形尖锥，螺层多而扁",
+        'label': "芋螺",
+        'desc': "高螺塔，光滑的尖锥",
         'params': dict(
-            a=1.0, growth=1.45, n_turns=7.5, pitch=0.50,
-            whorl_ratio=0.50, shape='ELLIPSE', ellipse_ratio=0.55,
+            growth=1.22, n_turns=8.0, ellipse_ratio=2.6, whorl_overlap=0.12,
             tilt_deg=6.0,
-            profile='RIBBED', rib_amplitude=0.03, rib_count=16,
+            profile='SMOOTH',
         ),
     },
     'WHELK': {
-        'label': "蛾螺 (Whelk)",
-        'desc': "纺锤形，有明显纵肋",
+        'label': "蛾螺",
+        'desc': "螺塔较高，纵肋明显",
         'params': dict(
-            a=1.0, growth=1.85, n_turns=6.0, pitch=0.42,
-            whorl_ratio=0.45, shape='APERTURE', ellipse_ratio=0.65,
-            aperture_pinch=0.30, tilt_deg=14.0,
-            profile='RIBBED', rib_amplitude=0.11, rib_count=11,
+            growth=1.27, n_turns=7.0, ellipse_ratio=2.3, whorl_overlap=0.16,
+            tilt_deg=9.0,
+            profile='RIBBED', rib_amplitude=0.08, rib_count=12,
         ),
     },
     'SNAIL': {
-        'label': "蜗牛 (Helix)",
-        'desc': "低矮圆盘状，开口大而倾",
+        'label': "蜗牛",
+        'desc': "圆球状，体螺层大而螺塔低",
         'params': dict(
-            a=1.0, growth=1.6, n_turns=4.5, pitch=0.26,
-            whorl_ratio=0.72, shape='APERTURE', ellipse_ratio=0.85,
-            aperture_pinch=0.12, tilt_deg=22.0,
+            growth=1.80, n_turns=5.5, ellipse_ratio=1.5, whorl_overlap=0.45,
+            tilt_deg=15.0,
+            profile='SMOOTH',
+        ),
+    },
+    'NAUTILUS': {
+        'label': "鹦鹉螺",
+        'desc': "平面对数螺线",
+        'params': dict(
+            growth=2.3, n_turns=3.2, ellipse_ratio=1.0, whorl_overlap=0.93,
+            tilt_deg=0.0,
+            shape='CIRCLE',
             profile='SMOOTH',
         ),
     },

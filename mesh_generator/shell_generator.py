@@ -1,13 +1,18 @@
 """海螺/贝壳生成器：算子与属性。"""
 
+import time
+
 import bpy
-from bpy.props import FloatProperty, IntProperty, EnumProperty, BoolProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import Operator
 
-from . import shell_math
 from . import presets
-from .shell_math import (ShellParams, SHAPE_CIRCLE, SHAPE_ELLIPSE, SHAPE_APERTURE,
-                         PROFILE_SMOOTH, PROFILE_RIBBED)
+from . import shell_math
+from .shell_math import (PROFILE_RIBBED, PROFILE_SMOOTH, SHAPE_APERTURE, SHAPE_CIRCLE,
+                         SHAPE_ELLIPSE, ShellParams)
+
+# 数值属性的默认值统一取自 ShellParams，避免两处各写一份后不一致
+_D = ShellParams()
 
 
 class MESHGEN_OT_add_shell(Operator):
@@ -19,47 +24,53 @@ class MESHGEN_OT_add_shell(Operator):
     # --- 脊线（对数螺线） ---
     a: FloatProperty(
         name="基准半径",
-        default=1.0, min=0.01, soft_max=10.0)
+        default=_D.a, min=0.01, soft_max=10.0)
     growth: FloatProperty(
         name="每圈增长率",
-        default=1.9, min=1.01, soft_max=4.0,
-        description="每整圈半径放大的倍数；越大贝壳张开越快")
+        default=_D.growth, min=1.01, soft_max=4.0,
+        description="每整圈半径放大的倍数；越接近 1 螺层越多、螺塔越细长")
     n_turns: FloatProperty(
         name="圈数",
-        default=4.5, min=0.5, soft_max=20.0)
+        default=_D.n_turns, min=0.5, soft_max=20.0)
+
+    # --- 螺环粗细与螺距 ---
+    whorl_overlap: FloatProperty(
+        name="螺环叠压率",
+        default=_D.whorl_overlap, min=0.0, max=0.995,
+        description="下一圈螺环的内缘压进上一圈顶面的深度比例；0 时螺塔最高，接近 1 为平面螺")
     pitch: FloatProperty(
         name="轴向螺距",
-        default=0.32, min=-2.0, soft_max=2.0,
-        description="高度与半径同比例增长的系数")
-
-    # --- 生成曲线（截面） ---
+        default=_D.pitch, min=0.0, soft_max=4.0,
+        description="高度与半径之比；0 表示按叠压率自动求出")
     whorl_ratio: FloatProperty(
         name="壳体厚度比",
-        default=0.42, min=0.05, soft_max=1.0,
-        description="截面半径与脊线半径之比；过大相邻圈会相交")
+        default=_D.whorl_ratio, min=0.0, soft_max=1.0,
+        description="截面径向半轴与脊线半径之比；0 表示让相邻螺环恰好贴住")
+
+    # --- 生成曲线（截面） ---
     shape: EnumProperty(
         name="截面形状",
         items=[
             (SHAPE_CIRCLE, "圆形", "正圆截面"),
             (SHAPE_ELLIPSE, "椭圆", "椭圆截面"),
-            (SHAPE_APERTURE, "螺口", "内侧收窄的椭圆截面，形似真实螺口"),
+            (SHAPE_APERTURE, "螺口", "内侧收窄的椭圆截面"),
         ],
-        default=SHAPE_APERTURE)
+        default=_D.shape)
     ellipse_ratio: FloatProperty(
-        name="椭圆比",
-        default=0.70, min=0.05, soft_max=1.0,
-        description="截面短轴与长轴之比")
+        name="截面高宽比",
+        default=_D.ellipse_ratio, min=0.05, soft_max=4.0,
+        description="截面竖直半轴与径向半轴之比；大于 1 时螺环竖长，螺塔更高")
     aperture_pinch: FloatProperty(
         name="螺口收窄",
-        default=0.35, min=0.0, soft_max=0.9,
+        default=_D.aperture_pinch, min=0.0, soft_max=0.9,
         description="螺口内侧的收窄程度（仅「螺口」形状）")
     tilt_deg: FloatProperty(
         name="开口倾角",
-        default=14.0, min=-80.0, max=80.0,
+        default=_D.tilt_deg, min=-80.0, max=80.0,
         description="截面绕径向的倾角，控制螺口朝向")
     twist_deg: FloatProperty(
         name="每圈扭转",
-        default=0.0, min=-180.0, max=180.0,
+        default=_D.twist_deg, min=-180.0, max=180.0,
         description="生成曲线每整圈的扭转角")
 
     # --- 肋 ---
@@ -69,18 +80,18 @@ class MESHGEN_OT_add_shell(Operator):
             (PROFILE_SMOOTH, "光滑", "无肋"),
             (PROFILE_RIBBED, "肋", "沿脊线的正弦肋"),
         ],
-        default=PROFILE_RIBBED)
+        default=_D.profile)
     rib_amplitude: FloatProperty(
         name="肋幅度",
-        default=0.05, min=0.0, soft_max=0.3)
+        default=_D.rib_amplitude, min=0.0, soft_max=0.3)
     rib_count: IntProperty(
         name="每圈肋数",
-        default=9, min=0, soft_max=48)
+        default=_D.rib_count, min=0, soft_max=48)
 
     # --- 其他 ---
     cap_aperture: BoolProperty(
         name="封口",
-        default=False,
+        default=_D.cap_aperture,
         description="封闭螺口开口（生成实体）")
     smooth_shade: BoolProperty(
         name="平滑着色",
@@ -88,37 +99,21 @@ class MESHGEN_OT_add_shell(Operator):
         description="生成后按面启用平滑着色（贝壳表面为光滑曲面）")
     segments_per_turn: IntProperty(
         name="每圈段数",
-        default=64, min=8, soft_max=256)
+        default=_D.segments_per_turn, min=8, soft_max=256)
     ring_segments: IntProperty(
         name="截面段数",
-        default=32, min=8, soft_max=128)
+        default=_D.ring_segments, min=8, soft_max=128)
     scale: FloatProperty(
         name="整体缩放",
-        default=1.0, min=0.01, soft_max=10.0)
+        default=_D.scale, min=0.01, soft_max=10.0)
 
     def _params(self):
         p = ShellParams()
-        p.a = self.a
-        p.growth = self.growth
-        p.n_turns = n = self.n_turns
-        p.pitch = self.pitch
-        p.whorl_ratio = self.whorl_ratio
-        p.shape = self.shape
-        p.ellipse_ratio = self.ellipse_ratio
-        p.aperture_pinch = self.aperture_pinch
-        p.tilt_deg = self.tilt_deg
-        p.twist_deg = self.twist_deg
-        p.profile = self.profile
-        p.rib_amplitude = self.rib_amplitude
-        p.rib_count = self.rib_count
-        p.cap_aperture = self.cap_aperture
-        p.segments_per_turn = self.segments_per_turn
-        p.ring_segments = self.ring_segments
-        p.scale = self.scale
+        for name in ShellParams.__slots__:
+            setattr(p, name, getattr(self, name))
         return p
 
     def execute(self, context):
-        import time
         t0 = time.perf_counter()
         p = self._params()
 
@@ -143,8 +138,9 @@ class MESHGEN_OT_add_shell(Operator):
         context.view_layer.objects.active = obj
 
         ms = (time.perf_counter() - t0) * 1000
-        self.report({'INFO'},
-                    f"贝壳：{len(verts)} 顶点 / {len(faces)} 面，耗时 {ms:.0f} ms")
+        self.report({'INFO'}, "贝壳：{} 顶点 / {} 面，厚度比 {:.3f}，螺距 {:.3f}，耗时 {:.0f} ms".format(
+            len(verts), len(faces), shell_math.effective_whorl_ratio(p),
+            shell_math.effective_pitch(p), ms))
         return {'FINISHED'}
 
     def draw(self, context):
@@ -160,9 +156,11 @@ class MESHGEN_OT_add_shell(Operator):
         layout.prop(self, "a")
         layout.prop(self, "growth")
         layout.prop(self, "n_turns")
-        layout.prop(self, "pitch")
         layout.separator()
+        layout.prop(self, "whorl_overlap")
+        layout.prop(self, "pitch")
         layout.prop(self, "whorl_ratio")
+        layout.separator()
         layout.prop(self, "shape")
         if self.shape != 'CIRCLE':
             layout.prop(self, "ellipse_ratio")
