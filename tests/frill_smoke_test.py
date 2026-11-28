@@ -60,47 +60,67 @@ lens = [math.dist(pts2[j], pts2[(j+1)%n]) for j in range(n)]
 assert abs(min(lens) - max(lens)) > 0.01, "测试环应当不均匀"
 print("  不均匀环构造 OK，弧长参数化由 sample(u) 分担（采样密集时自然均匀）")
 
-print("== 波峰/波谷宽度（圆润变宽，不是压平）==")
+print("== 折裥波形（相位分段缩放：峰宽谷窄、各自圆润、交界尖折痕）==")
 from mesh_generator.ruffle_math import _Wave
 import random as _random
-N_S = 4000
-def sym_measure(strength):
-    w = _Wave(8, 0.0, 0.0, _random.Random(0))
-    vals = [w.shaped(i / N_S, strength) for i in range(N_S)]
-    wide = sum(1 for v in vals if abs(v) >= 0.5) / N_S        # 峰/谷“宽”的部分合计
-    trans = sum(1 for v in vals if abs(v) < 0.2) / N_S        # 过渡段
-    peaks = sum(1 for v in vals if v >= 0.5) / N_S
-    troughs = sum(1 for v in vals if v <= -0.5) / N_S
-    # 顶部是否圆润：偏离波峰 10% 周期处的值应明显小于 1（台面会接近 1）
-    w10 = w.shaped(0.1 / 8, strength)
-    return wide, trans, peaks, troughs, min(vals), max(vals), w10
+N_S = 4096
+def pleat_stats(peak_share, periods=4):
+    w = _Wave(periods, 0.0, 0.0, _random.Random(0))
+    vals = [w.pleated(i / N_S, peak_share) for i in range(N_S)]
+    pos = sum(1 for v in vals if v > 0) / N_S                 # 正半周（峰侧）占比
+    peak_top = sum(1 for v in vals if v > 0.9) / N_S          # 峰顶宽度
+    trough_top = sum(1 for v in vals if v < -0.9) / N_S       # 谷底宽度
+    slopes = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
+    sharp = max(abs(slopes[i + 1] - slopes[i]) for i in range(len(slopes) - 1))
+    return pos, peak_top, trough_top, sharp, min(vals), max(vals)
 
-w0, tr0, pk0, tg0, lo0, hi0, top0 = sym_measure(0.0)
-assert abs(pk0 - tg0) < 5e-3, f"strength=0 时峰谷应等宽：{pk0:.3f} vs {tg0:.3f}"
-assert abs(lo0 + 1.0) < 0.02 and abs(hi0 - 1.0) < 0.02, "strength=0 应满幅 ±1"
+# 1) 0.5 时必须是标准余弦：峰谷等宽
+s50 = pleat_stats(0.5)
+assert abs(s50[0] - 0.5) < 5e-3, f"peak_share=0.5 应是等宽余弦，实际正半周 {s50[0]:.3f}"
+assert abs(s50[1] - s50[2]) < 5e-3, f"0.5 时峰谷应等宽：{s50[1]:.4f} vs {s50[2]:.4f}"
 
-w6, tr6, pk6, tg6, lo6, hi6, top6 = sym_measure(0.8)
-# 1) 峰和谷都变宽，且宽度相同
-assert pk6 > pk0 * 1.15, f"波峰没变宽：{pk0:.3f} -> {pk6:.3f}"
-assert tg6 > tg0 * 1.15, f"波谷没变宽：{tg0:.3f} -> {tg6:.3f}"
-assert abs(pk6 - tg6) < 0.01, f"波峰与波谷不对称：{pk6:.3f} vs {tg6:.3f}"
-# 2) 过渡段变窄
-assert tr6 < tr0 * 0.7, f"过渡段没变窄：{tr0:.3f} -> {tr6:.3f}"
-# 3) 顶部必须仍是圆的：距峰 10% 周期处明显低于 1（压平成台面会接近 1）
-assert top0 - top6 > 0.02 or top6 < 0.97,     f"顶部被压平了（应保持圆弧）：strength=0.8 时距峰 10%% 周期处 {top6:.3f}，cos 时 {top0:.3f}"
-# 4) 幅度不变
-assert abs(lo6 + 1.0) < 0.02 and abs(hi6 - 1.0) < 0.02,     f"整形不该改变幅度：范围 {lo6:.2f}..{hi6:.2f}"
-# 5) 波峰宽度参数确实接到生成上：不同 peak_width 生成的几何不同
-p_a = frill_math.FrillParams(); p_a.peak_width = 0.0
-p_b = frill_math.FrillParams(); p_b.peak_width = 0.9
+# 2) 增大 peak_share：峰侧变宽、谷侧变窄
+s70 = pleat_stats(0.70)
+assert s70[0] > s50[0] + 0.15, f"峰侧没有变宽：{s50[0]:.3f} -> {s70[0]:.3f}"
+assert s70[1] > s50[1] * 1.3, f"峰顶宽度没增加：{s50[1]:.4f} -> {s70[1]:.4f}"
+assert s70[2] < s50[2] * 0.75, f"谷底宽度没变窄：{s50[2]:.4f} -> {s70[2]:.4f}"
+
+# 3) 关键：峰和谷**都仍是圆弧**，不是被压平成平台。
+#    判据：峰顶宽度 / 峰值附近 0.7 以上的宽度 —— 平台会让这个比值接近 1，
+#    圆弧则明显小于 1。
+def roundness(peak_share):
+    w = _Wave(4, 0.0, 0.0, _random.Random(0))
+    vals = [w.pleated(i / N_S, peak_share) for i in range(N_S)]
+    top90 = sum(1 for v in vals if v > 0.9) / N_S
+    top30 = sum(1 for v in vals if v > 0.3) / N_S
+    return top90 / max(top30, 1e-9)
+r50, r70 = roundness(0.5), roundness(0.70)
+# 圆弧上 0.9 以上区间占总峰宽的比值约 0.44；平台会接近 1
+assert r70 < 0.75, f"峰顶被压平了（0.9以上占比过高 {r70:.2f}，圆弧应约 0.44）"
+assert abs(r70 - r50) < 0.12, f"整形后峰顶圆润度变化过大：{r50:.2f} -> {r70:.2f}"
+
+# 4) 交界处必须有尖折痕（斜率跳变远大于纯余弦）
+w_cos = _Wave(4, 0.0, 0.0, _random.Random(0))
+cv = [w_cos.value(i / N_S) for i in range(N_S)]
+cs = [cv[i + 1] - cv[i] for i in range(len(cv) - 1)]
+cos_sharp = max(abs(cs[i + 1] - cs[i]) for i in range(len(cs) - 1))
+assert s70[3] > cos_sharp * 10,     f"交界处折痕不够尖：折裥 {s70[3]:.2e} vs 余弦 {cos_sharp:.2e}"
+
+# 5) 幅度始终 ±1
+assert abs(s70[4] + 1.0) < 0.01 and abs(s70[5] - 1.0) < 0.01, "幅度应为 ±1"
+
+# 6) 参数确实接到生成上
+p_a = frill_math.FrillParams(); p_a.peak_width = 0.5
+p_b = frill_math.FrillParams(); p_b.peak_width = 0.8
 pts_s = [(math.cos(2*math.pi*i/n)*3, math.sin(2*math.pi*i/n)*3, 0.0) for i in range(n)]
 tg_s, dp_s = frill_math.loop_frames(pts_s, [[(0.0, 0.0, 1.0)]]*n)
 lp_s = frill_math.BoundaryLoop(pts_s, tg_s, dp_s)
 va_s, _ = frill_math.build_frill(lp_s, p_a, list(range(n)), n, _random.Random(0), {})
 vb_s, _ = frill_math.build_frill(lp_s, p_b, list(range(n)), n, _random.Random(0), {})
 assert any(abs(a_s[k] - b_s[k]) > 1e-3 for a_s, b_s in zip(va_s, vb_s) for k in range(3)),     "peak_width 改了但几何没变"
-print(f"  峰/谷宽度 {pk0*100:.1f}% -> {pk6*100:.1f}%/{tg6*100:.1f}%（对称），"
-      f"过渡 {tr0*100:.1f}% -> {tr6*100:.1f}%，顶部距峰 10% 处 {top6:.3f}（仍圆润），幅度 ±1 ✓")
+print(f"  峰侧 {s50[0]*100:.1f}% -> {s70[0]*100:.1f}%，峰顶 {s50[1]*100:.1f}% -> {s70[1]*100:.1f}%，"
+      f"谷底 {s50[2]*100:.1f}% -> {s70[2]*100:.1f}%，圆润度 {r50:.2f}->{r70:.2f}（未压平），"
+      f"折痕 {s70[3]:.1e} ≫ 余弦 {cos_sharp:.1e} ✓")
 
 print("== 编辑模式生成 + 重挂零破坏 ==")
 mesh = bpy.data.meshes.new("base")

@@ -131,25 +131,29 @@ class _Wave:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
 
-    def shaped(self, u, strength, max_shape=0.75):
-        """波形整形：波峰与波谷变宽且保持**圆润**，两者之间的过渡段变窄。
+    def pleated(self, u, peak_share):
+        """折裥波形：先做余弦波动，再把**波峰与波谷各自在切向上缩放**。
 
-            y = sign(c) · |c|^α,   α = 1 − max_shape·strength   (0 < α ≤ 1)
+        做法是分段线性重映射相位（不是整形幅值）：
+            峰叶 t∈[0, w)：相位 −π/2 → +π/2
+            谷叶 t∈[w, 1)：相位 +π/2 → 3π/2
+        w = peak_share，0.5 时是标准余弦；>0.5 时峰占更多切向、谷被压窄。
 
-        strength = 0 是纯余弦；越大 α 越小。
-        关键性质：
-        - **顶部仍是圆弧**（近抛物线，曲率非零），不是被压平成台面——
-          实心平顶看起来像方波/纸箱，不是布料；
-        - **波峰与波谷形状完全相同**（y(−c) = −y(c)），不会一边宽一边尖；
-        - α < 1 时过零点附近的导数趋于无穷：过渡段变陡变窄，
-          于是波峰波谷所占的环向比例变大（“比中间部分更宽”）。
+        关键性质（这是“缩放”而非“压平”的原因）：
+        - 两叶各自都是**完整的半余弦弧**，所以峰顶、谷底都保持圆润，
+          不会像 tanh/幂函数那样把顶部压成平台；
+        - 两叶交界处相位斜率从 π/w 跳到 π/(1−w)，导数不连续 →
+          自然形成**尖折痕**，正是折裥的折线；
+        - 幅度始终 ±1（只是重新分配切向长度）。
         """
-        if strength <= 1e-9:
-            return self.value(u)
-        alpha = max(0.12, 1.0 - max_shape * strength)
+        w = min(max(peak_share, 0.15), 0.88)
         x = (self.count * u + self.shift) % self.count
-        c = cos(2.0 * pi * x)
-        v = math.copysign(abs(c) ** alpha, c) if abs(c) > 1e-12 else 0.0
+        t = (x / self.count) % 1.0
+        if t < w:
+            phi = -pi / 2 + pi * t / w
+        else:
+            phi = pi / 2 + pi * (t - w) / (1.0 - w)
+        v = cos(phi)
         if self.weights is not None:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
