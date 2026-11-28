@@ -119,6 +119,31 @@ snap_f3 = sorted(tuple(sorted(f.vertices)) for f in mesh.polygons if all(vi < N_
 assert snap_v3 == snap_v and snap_f3 == snap_f, "重挂动了 base！"
 print("  再调（waves_big=5）：base 零改动 ✓")
 
+print("== 法线（黑面回归）==")
+# 编辑模式下 bmesh 新建面的法线初值是零向量：不刷新的话这些面全黑，
+# 退出编辑模式才会重算。这里在生成、调参、模式切换之后都查一遍。
+import json as _json
+def frill_normal_check(tag):
+    bm_n = bmesh.from_edit_mesh(mesh) if obj.mode == 'EDIT' else None
+    if bm_n is not None:
+        bm_n.faces.ensure_lookup_table()
+        zero = sum(1 for f in bm_n.faces if f.normal.length < 1e-6)
+        total_f = len(bm_n.faces)
+    else:
+        zero = sum(1 for poly in mesh.polygons if poly.normal.length < 1e-6)
+        total_f = len(mesh.polygons)
+    assert zero == 0, f"[{tag}] 出现 {zero}/{total_f} 个零法线面（渲染会是黑的）"
+frill_normal_check("生成后")
+s.amp_big = 0.35
+frill_normal_check("调参后")
+bpy.ops.object.mode_set(mode='OBJECT')
+frill_normal_check("退出编辑")
+bpy.ops.object.mode_set(mode='EDIT')
+frill_normal_check("再进编辑")
+s.flare_edge = 100.0
+frill_normal_check("再调参")
+print("  生成/调参/模式来回切换后零法线面都是 0 ✓")
+
 print("== 失效契约 ==")
 # 删一个 base 顶点 -> 索引错位/位置对不上 -> 重挂被拒绝并写明原因
 bm3 = bmesh.from_edit_mesh(mesh)

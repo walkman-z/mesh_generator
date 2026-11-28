@@ -295,10 +295,14 @@ def regenerate(obj):
         except ValueError:
             pass                    # 首圈焊接面在环点数=1 级时可能重复，跳过
 
-    # 平滑着色：只对褶边面。from_edit_mesh 的 bm 面顺序未定，用顶点归属判别
+    # 建完面必须刷新法线：bmesh 新建面的法线初值是零向量，不刷新的话
+    # 编辑模式下这些面全黑（Blender 退出编辑模式时才会重算，所以看起来"一退出就恢复"）
+    bm.normal_update()
     bm.faces.ensure_lookup_table()
+
+    # 平滑着色：只对褶边面。判别和删除一样按坐标，不用索引（索引随取用重排）
     for f in bm.faces:
-        if any(v.index >= base for v in f.verts):
+        if any(is_frill_vert(v) for v in f.verts):
             f.smooth = params.smooth_shade
 
     if in_edit:
