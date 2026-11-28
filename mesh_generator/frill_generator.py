@@ -51,8 +51,8 @@ def frill_props(update=None):
         'transition': EnumProperty(
             name="过渡带",
             items=[
-                (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边"),
                 (TRANSITION_QUAD, "全四边", "全部为四边形；环点数须为偶数"),
+                (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边"),
             ],
             default=_D.transition, **options),
         'waves_big': IntProperty(
@@ -517,6 +517,9 @@ def draw_params(layout, s, n_loop):
     row.prop(s, "rows_per_level")
     layout.prop(s, "row_bias")
     layout.prop(s, "transition")
+    if s.transition == TRANSITION_QUAD and n_loop % 2:
+        layout.label(text=f"环点数 {n_loop} 是奇数，全四边需要偶数，这圈只能退回三角 + 四边",
+                     icon='INFO')
 
     layout.separator()
     layout.label(text="波浪", icon='RNDCURVE')

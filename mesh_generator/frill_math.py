@@ -45,7 +45,7 @@ class FrillParams:
         self.levels = 2              # 细分级数
         self.rows_per_level = 3      # 每级行数
         self.row_bias = 1.2          # 行距偏向缝线
-        self.transition = TRANSITION_TRI
+        self.transition = TRANSITION_QUAD
 
         self.waves_big = 12          # 大周期：一圈的褶片数
         # 褶深：峰到谷的径向差，按褶边宽度的比例（0.85 → 峰谷差约 0.47 倍宽）。
@@ -60,7 +60,7 @@ class FrillParams:
         # 褶片饱满度：越大褶片越宽越饱满、片间折痕越清楚；
         # 越小越接近柔和正弦（褶片连绵、圆滑）。默认 0.35。
         self.crease_smooth = 0.35
-        self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
+        self.waves_small = 0         # 小周期：一圈的细褶数，0 表示不加（默认关闭）
         self.amp_small = 0.04
         self.phase_small = 0.0
         self.jitter = 0.0
@@ -192,6 +192,41 @@ def loop_frames(points, face_normals, smooth_passes=3):
     return tangents, drops
 
 
+def _weld_band(faces, seam, lower, n, style):
+    """把环顶点（seam）与第一行新顶点（lower 起 2n 个）焊起来。
+
+    环点 j 与第一行的 2j 同相位（2:1 过渡）。这个带和普通过渡带的难点不同：
+    上一行是**环顶点自己的索引**（从原网格来），不能新建、不能挪位置，
+    所以下面按 seam 的下标引用，而不是按行编号。
+
+    绕向与 _transition_band 一致：每条环边都由褶边这一侧按**反向**走
+    （原网格面走 c→c1，这里走 c1→c），焊死后两个面才同向。
+    """
+    m = 2 * n
+    if style == TRANSITION_QUAD and n % 2 == 0:
+        # 每 2 个环点用 3 个四边形盖住：拱石形 + 梯形 + 下一个拱石形。
+        # 细环顶点 a=4q 与环点 2q 同相位，所以 f(0) 正落在 c0 下方。
+        for q in range(n // 2):
+            c0 = seam[2 * q]
+            c1 = seam[2 * q + 1]
+            c2 = seam[(2 * q + 2) % n]
+            a = 4 * q
+            def f(i, a=a):
+                return lower + (a + i) % m
+            faces.append((c0, f(-1), f(0), f(1)))
+            faces.append((c0, f(1), f(2), c1))
+            faces.append((c1, f(2), f(3), c2))
+        return
+    # 环点数是奇数时全四边做不出来（2:1 过渡要两两配对），退回三角 + 四边
+    for j in range(n):
+        j2 = (j + 1) % n
+        c, c1 = seam[j], seam[j2]
+        f0, f1 = lower + 2 * j, lower + 2 * j + 1
+        f2 = lower + (2 * j + 2) % m
+        faces.append((c, f0, f1))
+        faces.append((c, f1, f2, c1))
+
+
 def build_frill(loop, p, seam_indices, vertex_base, rng, info):
     """从环上长出一条焊接式褶边。
 
@@ -214,6 +249,8 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
     if info is not None:
         info['waves_big'] = big.count
         info['waves_small'] = small.count if small else 0
+        # 全四边要求环点数为偶数（2:1 过渡带要两两配对）；奇数时只能退回三角带
+        info['quad_ok'] = (n0 % 2 == 0)
 
     beta1 = radians(p.flare_edge)   # beta0 = 0：缝线处沿原面方向
     new_verts, faces = [], []
@@ -274,18 +311,8 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
         # 行与行之间的面：上一行（k-1）的顶点编号解包
         prev_base_k, prev_n = row_base[k - 1], row_count[k - 1]
         if k == 1:
-            # 焊接：上一行是环顶点（索引任意，用 seam_indices），本行是新增的第一圈 n0·2 个。
-            # 环点 j 对应第一行的 2j（同角度），2:1 过渡带。下面的顺序经过穷举验证：
-            # 三角与四边、四边与后续四边形带之间绕向全部一致（同向重复边 0）。
-            # 环边的两个面：四边贡献 c→c1，原网格贡献反向的一条，焊死后恰两面共用。
-            m = 2 * prev_n
-            for j in range(prev_n):
-                j2 = (j + 1) % prev_n
-                c, c1 = seam_indices[j], seam_indices[j2]
-                f0, f1 = row_base[1] + 2 * j, row_base[1] + 2 * j + 1
-                f2 = row_base[1] + (2 * j + 2) % m
-                faces.append((c, f0, f1))
-                faces.append((c, f1, f2, c1))
+            # 焊接带：上一行是环顶点（任意索引，用 seam_indices），本行是新增的第一圈
+            _weld_band(faces, seam_indices, row_base[1], prev_n, p.transition)
         elif n == prev_n:
             _quad_band(faces, prev_base_k, row_base[k], n)
         else:

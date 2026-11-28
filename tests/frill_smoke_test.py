@@ -28,12 +28,23 @@ seam = list(range(n))
 info = {}
 verts, faces = frill_math.build_frill(loop, p, seam, 100, rng, info)
 exp = frill_math.count_new_vertices(p, n)
-print(f"  build_frill: 新顶点 {len(verts)}（估算 {exp}）, 面 {len(faces)}, waves={info}")
+print(f"  build_frill: 新顶点 {len(verts)}（估算 {exp}）, 面 {len(faces)}, "
+      f"waves={info}, 过渡带={p.transition}")
 assert len(verts) == exp, "顶点数估算不符"
-# 首圈焊接面必须引用环顶点索引（0..23）而不含新顶点
-weld = [f for f in faces if sum(1 for i in f if i < 100) == 1]
-assert len(weld) == n, f"焊接面应有 {n} 个（每个恰含 1 个环顶点），实际 {len(weld)}"
-print("  首圈焊接 OK：每个焊接面恰含 1 个环顶点（seam）+ 2 个新顶点")
+
+# 【默认值】小周期关闭、默认全四边（用户 2026-11-28 指定）
+assert p.waves_small == 0, f"小周期默认应关闭，实际 {p.waves_small}"
+assert p.transition == 'QUAD', f"过渡带默认应为全四边，实际 {p.transition}"
+
+# 全四边：整个褶边不许出现三角面
+assert all(len(f) == 4 for f in faces), \
+    f"默认全四边却出现了 {sum(1 for f in faces if len(f) != 4)} 个非四边面"
+print(f"  默认全四边：{len(faces)} 个面全是四边形 ✓；小周期默认 {p.waves_small}（关闭）")
+
+# 焊接带：每个环顶点都必须被褶边引用（焊死，不能留缝）
+used_seam = {i for f in faces for i in f if i < 100}
+assert used_seam == set(seam), f"有 {len(set(seam) - used_seam)} 个环顶点没被焊上"
+print(f"  首圈焊接 OK：{len(seam)} 个环顶点全部被引用")
 # 绕向：同一条边被两个面共用时方向必须相反；环向跨度不能超过两个环段
 directed = {}
 for f in faces:
@@ -41,16 +52,29 @@ for f in faces:
         e = (f[k], f[(k + 1) % len(f)])
         directed[e] = directed.get(e, 0) + 1
 assert not [e for e, c in directed.items() if c > 1], "存在同向重复边（相邻面绕向不一致）"
+# 每个面都不许“拧”：按顶点实际角度算，同一面里的角向跨度不超过 3 个环段。
+# （按索引算会错：环顶点与细环顶点编号空间不同，且 f(-1) 会回绕。
+#   角度才是面在几何上是否被拧的真实判据。）
+ring_pt = {i: points[i] for i in range(n)}          # 环顶点
+for k, co in enumerate(verts):                      # 细环顶点
+    ring_pt[100 + k] = co
+
+
+def ang_of(i):
+    x, y = ring_pt[i][0], ring_pt[i][1]
+    return math.atan2(y, x) % (2 * math.pi)
+
+
+step = 2 * math.pi / n
 for f in faces:
-    ring_v = [i for i in f if i < 100]
-    if len(ring_v) == 1 and len(f) == 3:
-        a = 2 * math.pi * ring_v[0] / n
-        for i in f:
-            if i >= 100:
-                b = 2 * math.pi * ((i - 100) % (2 * n)) / (2 * n)
-                d = abs((b - a + math.pi) % (2 * math.pi) - math.pi)
-                assert d <= 2 * math.pi / n * 2.2, "焊接三角跨了半个环（面被拧了）"
-print("  焊接带绕向一致、无跨环三角 ✓")
+    worst = 0
+    angs = [ang_of(i) for i in f]
+    for a in angs:
+        for b in angs:
+            d = abs(a - b) % (2 * math.pi)
+            worst = max(worst, min(d, 2 * math.pi - d))
+    assert worst <= 3.2 * step, f"面 {f} 的角向跨度 {worst / step:.1f} 个环段（被拧了）"
+print("  焊接带绕向一致、无被拧的面 ✓")
 new_face_count = len([f for f in faces if any(i >= 100 for i in f)])
 print(f"  含新顶点的面 {new_face_count}；总面 {len(faces)}（应 {n} 焊接 + 其余褶边）")
 # 弧长参数化：非均匀点距也均匀

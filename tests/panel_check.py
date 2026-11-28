@@ -316,7 +316,25 @@ def main():
         assert props <= legal, f"褶边参数引用了不存在的属性: {sorted(props - legal)}"
         note = "上限：大周期 8，小周期 16（环点数与其 2 倍）"
         assert note in trace.labels(), f"应显示周期上限: {trace.labels()}"
+        # 8 点环是偶数：选了全四边就不该出现“只能退回三角”的提示
+        odd_hint = [t for t in trace.labels() if "全四边需要偶数" in t]
+        assert not odd_hint, f"偶数环不该提示退回三角: {odd_hint}"
         print(f"  N 面板 [编辑模式 · 有关联] OK  参数 {len(props)} 项，预设 {len(want)} 个")
+    finally:
+        cube.meshgen_frill.is_generated = False
+        cube.meshgen_frill.loop_data = ""
+
+    # 奇数环点数 + 全四边：必须提示只能退回三角 + 四边（新分支，面板排版无人目检）
+    cube.meshgen_frill.is_generated = True
+    cube.meshgen_frill.transition = 'QUAD'
+    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 8)),
+                                               "points": [[0, 0, 0]] * 7})
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        validate(trace, "普通网格 · 编辑模式 · 奇数环", valid_icons)
+        hint = [t for t in trace.labels() if "全四边需要偶数" in t]
+        assert hint, f"奇数环 + 全四边应给出提示: {trace.labels()}"
+        print(f"  N 面板 [奇数环 + 全四边] OK  提示：{hint[0]}")
     finally:
         cube.meshgen_frill.is_generated = False
         cube.meshgen_frill.loop_data = ""
