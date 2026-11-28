@@ -60,6 +60,34 @@ lens = [math.dist(pts2[j], pts2[(j+1)%n]) for j in range(n)]
 assert abs(min(lens) - max(lens)) > 0.01, "测试环应当不均匀"
 print("  不均匀环构造 OK，弧长参数化由 sample(u) 分担（采样密集时自然均匀）")
 
+print("== 波峰宽度（相位整形）==")
+from mesh_generator.ruffle_math import _Wave
+import random as _random
+def duty_and_range(warp):
+    w = _Wave(8, 0.0, 0.0, _random.Random(0))
+    n = 4000
+    vals = [w.warped(i / n, warp) for i in range(n)]
+    duty = sum(1 for v in vals if v > 0) / n          # 波峰侧占的环向比例
+    return duty, min(vals), max(vals), sum(1 for v in vals if v > 0.9) / n
+d0, lo0, hi0, peak0 = duty_and_range(0.0)
+# 8 个周期在 4000 个采样点上除不尽，留采样误差
+assert abs(d0 - 0.5) < 5e-3, f"warp=0 应是正负对称（50%），实际 {d0:.3f}"
+assert abs(lo0 + 1.0) < 0.02 and abs(hi0 - 1.0) < 0.02, "warp=0 应满幅 ±1"
+d5, lo5, hi5, peak5 = duty_and_range(0.55)
+assert d5 > d0 + 0.08, f"整形后波峰侧变宽不明显：{d0:.3f} -> {d5:.3f}"
+assert peak5 > peak0 * 1.5, f"波峰附近占比没变宽：{peak0:.3f} -> {peak5:.3f}"
+assert abs(lo5 + 1.0) < 0.02 and abs(hi5 - 1.0) < 0.02,     f"相位整形不该压平幅度（折缝要保持深度）：范围 {lo5:.2f}..{hi5:.2f}"
+# 波峰宽度参数确实接到生成上：不同 peak_width 生成的几何不同
+p_a = frill_math.FrillParams(); p_a.peak_width = 0.0
+p_b = frill_math.FrillParams(); p_b.peak_width = 0.8
+pts = [(math.cos(2*math.pi*i/n)*3, math.sin(2*math.pi*i/n)*3, 0.0) for i in range(n)]
+tg, dp = frill_math.loop_frames(pts, [[(0.0, 0.0, 1.0)]]*n)
+lp = frill_math.BoundaryLoop(pts, tg, dp)
+va, _ = frill_math.build_frill(lp, p_a, list(range(n)), n, _random.Random(0), {})
+vb, _ = frill_math.build_frill(lp, p_b, list(range(n)), n, _random.Random(0), {})
+assert any(abs(a[k] - b[k]) > 1e-3 for a, b in zip(va, vb) for k in range(3)),     "peak_width 改了但几何没变"
+print(f"  波峰侧占比 {d0*100:.1f}% -> {d5*100:.1f}%，波峰附近 {peak0*100:.1f}% -> {peak5*100:.1f}%，幅度仍 ±1 ✓")
+
 print("== 编辑模式生成 + 重挂零破坏 ==")
 mesh = bpy.data.meshes.new("base")
 ground = [(x/5*4-2, y/5*4-2, 0.0) for y in range(6) for x in range(6)]

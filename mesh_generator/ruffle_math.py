@@ -131,6 +131,23 @@ class _Wave:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
 
+    def warped(self, u, warp):
+        """相位整形后的波形值：y = cos(θ − warp·sin θ)，幅度仍是 ±1。
+
+        warp = 0 就是纯余弦（正负半周各占一半）。warp 越大，波峰附近的相位
+        推进越慢、折缝附近越快——于是**波峰占的环向更长、折缝更窄更尖**，
+        但波峰波谷的幅度都不变（不是把波形整体压平或平移）。
+        这就是“抽褶”的形态：宽而圆的外凸，夹着窄而深的折缝。
+        """
+        if warp <= 1e-9:
+            return self.value(u)
+        x = (self.count * u + self.shift) % self.count
+        theta = 2.0 * pi * x
+        v = cos(theta - warp * sin(theta))
+        if self.weights is not None:
+            v *= self.weights[int(x + 0.75) % self.count]
+        return v
+
 
 def _quad_band(faces, upper, lower, n):
     """两个同为 n 个顶点的环之间的 n 个四边形（法线朝外）。"""
