@@ -59,13 +59,13 @@ SKIRT = Generator(
     low_res=dict(base_segments=12, body_rows=2, rows_per_level=1),
     manual=dict(waist_radius=0.5, hem_radius=1.2, skirt_length=0.9, waistband_height=0.25,
                 flare_power=1.3, body_rows=3, base_segments=16, transition='QUAD',
-                scale=1.5, smooth_shade=False,              # 裙身 / 细分 / 显示：套预设时应保持
+                scale=1.5, smooth_shade=False, seam_follow_body=False,   # 裙身 / 细分 / 显示：套预设时应保持
                 ruffle_width=0.2, waves_big=5, tiers=2, levels=1),   # 褶边形状：套预设时应回到默认
     varied=dict(waist_radius=0.5, hem_radius=1.2, skirt_length=0.9, waistband_height=0.25,
                 flare_power=1.3, body_rows=3, base_segments=16, levels=3, rows_per_level=2,
                 ruffle_width=0.6, flare_seam=60.0, flare_edge=50.0, row_bias=1.5,
                 transition='QUAD', waves_big=8, amp_big=0.2, phase_big=10.0, big_power=1.1,
-                waves_small=0, amp_small=0.08, phase_small=5.0, small_seam=0.5, jitter=0.3,
+                waves_small=0, amp_small=0.08, phase_small=5.0, jitter=0.3, seam_follow_body=False,
                 seed=7, tiers=2, tier2_scale=1.8, tier2_phase=45.0, smooth_shade=False, scale=1.5),
     resolution=("rows_per_level", 4), probe=("ruffle_width", 0.77),
 )

@@ -68,6 +68,18 @@ def face_normal(verts, f):
     return nx, ny, nz
 
 
+def close(actual, expected, tol=1e-9):
+    return abs(actual - expected) <= tol * max(1.0, abs(actual), abs(expected))
+
+
+def build_with(**kw):
+    """按给定的参数生成裙子，返回 (参数对象, 顶点列表)。"""
+    p = RuffleParams()
+    for k, v in kw.items():
+        setattr(p, k, v)
+    return p, build_skirt(p)[0]
+
+
 def check_build(label, **kw):
     p = RuffleParams()
     for k, v in kw.items():
@@ -75,11 +87,16 @@ def check_build(label, **kw):
     verts, faces, info = build_skirt(p)
 
     # 实时重建靠顶点数估算来拦住过高的细分，估算必须与实际生成一致；
-    # 状态栏提示里的周期数也要与实际用到的一致
+    # 状态栏提示里的周期数、小波是否出现、缝线处的张角也要与实际用到的一致
     assert ruffle_math.count_vertices(p) == len(verts), \
         f"[{label}] 顶点数估算 {ruffle_math.count_vertices(p)} != 实际 {len(verts)}"
-    assert ruffle_math.wave_info(p) == {'waves_big': info['waves_big'], 'waves_small': info['waves_small']}, \
-        f"[{label}] 周期数估算 {ruffle_math.wave_info(p)} != 实际 {info}"
+    wave = ruffle_math.wave_info(p)
+    assert (wave['waves_big'], wave['waves_small']) == (info['waves_big'], info['waves_small']), \
+        f"[{label}] 周期数估算 {wave} != 实际 {info}"
+    assert wave['small_on'] == (int(p.waves_small) > 0 and int(p.levels) >= 2), \
+        f"[{label}] 小波是否出现的判断不对: {wave['small_on']}"
+    assert close(wave['seam_angle'], info['seam_angle']), \
+        f"[{label}] 缝线处张角的估算 {wave['seam_angle']} != 实际 {info['seam_angle']}"
 
     ev, ef, eb, body_verts, n0 = expected_counts(p)
     assert len(verts) == ev, f"[{label}] 顶点数 {len(verts)} != 期望 {ev}"
@@ -132,8 +149,140 @@ def run_operator(label, kw):
     print(f"  [{label}] OK verts={len(mesh.vertices)} faces={len(mesh.polygons)} area={area:.3f}")
 
 
+def same_points(a, b, tol=1e-12):
+    return len(a) == len(b) and all(
+        abs(x - u) <= tol and abs(y - v) <= tol and abs(z - w) <= tol
+        for (x, y, z), (u, v, w) in zip(a, b))
+
+
+def frill_rows(p):
+    """第一层褶边每一行的 (起始下标, 顶点数, 所属级, v)，以及裙摆环的高度。"""
+    n0 = ruffle_math._ring_count(p)
+    levels, per = max(1, int(p.levels)), max(1, int(p.rows_per_level))
+    base = (1 + (1 if p.waistband_height > 0 else 0) + int(p.body_rows)) * n0
+    rows = []
+    for k in range(1, levels * per + 1):
+        rows.append((base, n0 << ((k - 1) // per + 1), (k - 1) // per + 1, (k / (levels * per)) ** p.row_bias))
+        base += n0 << ((k - 1) // per + 1)
+    return rows, -(p.waistband_height + p.skirt_length)
+
+
+def meridian(co, j, n, hem_radius=0.0):
+    """顶点在它所在子午面里的位置：(负高度, 沿径向的分量 − hem_radius)。
+
+    两次调用相减时常数项抵消，得到的是位移在 (H, O) 基下的分量。
+    """
+    th = 2 * math.pi * j / n
+    return -co[2], co[0] * math.cos(th) + co[1] * math.sin(th) - hem_radius
+
+
+def check_seam_follows_body():
+    """缝线处的外张角默认继承裙身在裙摆处的张角；取消继承后取手动值。"""
+    p = RuffleParams()
+    assert ruffle_math.seam_angle(p) == ruffle_math.body_end_angle(p), "默认没有继承裙身在裙摆处的张角"
+    p.flare_seam = 80.0                       # 继承时手动值不参与
+    assert ruffle_math.seam_angle(p) == ruffle_math.body_end_angle(p), "继承裙身时，手动填的角度不该参与"
+    p.seam_follow_body = False
+    assert close(ruffle_math.seam_angle(p), math.radians(80.0))
+
+    # 直筒 A 字裙：最后一段的张角就是整条裙身的张角；下摆越向外张开，裙摆处越平
+    p = RuffleParams()
+    assert close(ruffle_math.body_end_angle(p),
+                 math.atan2(p.hem_radius - p.waist_radius, p.skirt_length))
+    flared = RuffleParams()
+    flared.flare_power = 2.0
+    assert ruffle_math.body_end_angle(flared) > ruffle_math.body_end_angle(p)
+
+    # 几何上：关掉波浪后，“继承”生成的褶边与“手动填成裙身张角”的一模一样，
+    # 与填成别的角度的不同
+    calm = dict(amp_big=0.0, waves_small=0)
+    body_angle = math.degrees(ruffle_math.body_end_angle(RuffleParams()))
+    p, inherit = build_with(**calm)
+    _, manual = build_with(seam_follow_body=False, flare_seam=body_angle, **calm)
+    _, other = build_with(seam_follow_body=False, flare_seam=80.0, **calm)
+    assert same_points(inherit, manual), "继承裙身时，褶边没有用裙摆在裙摆处的张角"
+    assert not same_points(inherit, other, 1e-6), "手动填的缝线角度没有生效"
+
+    # 裙身自己变，缝线处的张角跟着变：把裙摆收窄成倒锥，褶边在缝线处应当向内收
+    p, narrow = build_with(hem_radius=0.3, **calm)
+    assert ruffle_math.body_end_angle(p) < 0.0, "裙摆比腰细时裙身在裙摆处的张角应为负（向内）"
+    rows, _hem_z = frill_rows(p)
+    base, n, _level, v = rows[0]
+    outside = [j for j in range(n) if meridian(narrow[base + j], j, n, p.hem_radius)[1] >= 0.0]
+    assert not outside, f"裙身向内收时，褶边第一行应当落在裙摆环的内侧，这些顶点却在外侧: {outside[:5]}"
+    # 对照：裙摆向外张开时第一行在外侧
+    p, wide = build_with(**calm)
+    rows, _hem_z = frill_rows(p)
+    base, n, _level, v = rows[0]
+    inside = [j for j in range(n) if meridian(wide[base + j], j, n, p.hem_radius)[1] <= 0.0]
+    assert not inside, f"裙身向外张开时，褶边第一行应当落在裙摆环的外侧，这些顶点却在内侧: {inside[:5]}"
+    print("  缝线处继承裙身张角 OK")
+
+
+def check_small_wave():
+    """小波只落在第二次细分之后的环上，沿坡向偏移；大波沿法向偏移。两个方向互相垂直。"""
+    calm_small = dict(amp_big=0.0, amp_small=0.3)       # 关掉大波，单独看小波
+    n0 = ruffle_math._ring_count(RuffleParams())
+    for levels in (2, 3):
+        p, with_small = build_with(levels=levels, **calm_small)
+        q, without = build_with(levels=levels, waves_small=0, **calm_small)
+        assert ruffle_math.wave_info(p)['small_on'] is True
+        rows, _hem_z = frill_rows(p)
+        beta0, beta1 = ruffle_math.seam_angle(p), math.radians(p.flare_edge)
+        per = int(p.rows_per_level)
+        v_small = (per / (levels * per)) ** p.row_bias
+        touched = 0
+        for base, n, level, v in rows:
+            cb, sb = math.cos(beta0 + (beta1 - beta0) * v), math.sin(beta0 + (beta1 - beta0) * v)
+            moves = []
+            for j in range(n):
+                d_h, d_o = meridian(with_small[base + j], j, n)
+                e_h, e_o = meridian(without[base + j], j, n)
+                moves.append((d_h - e_h, d_o - e_o))
+            if level == 1:
+                assert all(abs(a) < 1e-12 and abs(b) < 1e-12 for a, b in moves), \
+                    f"细分级数 {levels}：第 1 级的某一行的 {len(moves)} 个顶点里有受小波影响的"
+                continue
+            touched += n
+            for d_h, d_o in moves:
+                # N̂ = cb·O − sb·H 是大波的方向；D̂ = cb·H + sb·O 是小波的方向，二者垂直
+                normal, slope = cb * d_o - sb * d_h, cb * d_h + sb * d_o
+                assert abs(normal) <= 1e-9 * max(1.0, abs(slope)), \
+                    f"细分级数 {levels}：小波的位移没有落在坡向上（法向分量 {normal}）"
+            ramp = (v - v_small) / (1.0 - v_small)
+            assert close(max(abs(cb * d_h + sb * d_o) for d_h, d_o in moves), p.amp_small * ramp, 1e-9), \
+                f"细分级数 {levels}：第 {level} 级 v={v:.3f} 处小波的幅度不对"
+        assert touched == per * n0 * sum(2 ** lvl for lvl in range(2, levels + 1)), "受小波影响的顶点数不对"
+
+    # 细分级数为 1：没有第二次细分，小波完全不出现
+    p, single = build_with(levels=1, **calm_small)
+    _, plain = build_with(levels=1, waves_small=0, **calm_small)
+    assert ruffle_math.wave_info(p)['small_on'] is False and same_points(single, plain), \
+        "细分级数为 1 时不该出现小波"
+
+    # 大波只沿法向偏移，坡向分量为 0
+    p, with_big = build_with(amp_big=0.3, amp_small=0.0)
+    _, calm = build_with(amp_big=0.0, amp_small=0.0)
+    big = _Wave(p.waves_big, p.phase_big, 2 * ruffle_math._ring_count(p), 0.0, None)
+    assert big.gain(ruffle_math._ring_count(p) * 2) == 1.0
+    rows, _hem_z = frill_rows(p)
+    beta0, beta1 = ruffle_math.seam_angle(p), math.radians(p.flare_edge)
+    for base, n, _level, v in rows:
+        cb, sb = math.cos(beta0 + (beta1 - beta0) * v), math.sin(beta0 + (beta1 - beta0) * v)
+        for j in range(n):
+            d_h, d_o = meridian(with_big[base + j], j, n)
+            e_h, e_o = meridian(calm[base + j], j, n)
+            d_h, d_o = d_h - e_h, d_o - e_o
+            assert abs(cb * d_h + sb * d_o) <= 1e-9 * max(1.0, abs(d_h), abs(d_o)), "大波的位移没有落在法向上"
+            assert close(cb * d_o - sb * d_h, p.amp_big * v ** p.big_power * big.value(j / n), 1e-9), \
+                "大波的幅度不对"
+    print("  小波只在第二次细分之后、沿坡向；大波沿法向 OK")
+
+
 def main():
     print("== 数学层 ==")
+    check_seam_follows_body()
+    check_small_wave()
     check_build("default")
     check_build("quad-transition", transition=TRANSITION_QUAD)
     check_build("two-tiers", tiers=2)

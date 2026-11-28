@@ -4,13 +4,19 @@
   * 裙身（腰头 + 裙体）每环顶点数固定为 n0，纯四边形；
   * 褶边按“级”逐级翻倍：第 L 级每环 n0·2^L 个顶点，
     级与级之间是一条 2:1 过渡带（三角 + 四边，或全四边）；
-  * 褶边顶点沿褶边面法向做周期偏移，大周期 + 小周期叠加：
-        P(u, v) = S(u) + 轮廓(v) + N̂ · Σ A_i(v) · g_i(u)
-    u 为环向参数（0..1），v 从缝线 0 到自由边 1，S(u) 是缝线上的点。
+  * 褶边顶点做周期偏移，大周期和小周期的方向互相垂直：
+        P(u, v) = S(u) + 轮廓(v) + N̂·A₁(v)·g₁(u) + D̂·A₂(v)·g₂(u)
+    u 为环向参数（0..1），v 从缝线 0 到自由边 1，S(u) 是缝线上的点，
+    N̂ 是褶边面的法向，D̂ 是面内从缝线指向自由边的坡向。
+    大波沿法向（一进一出 / 一起一伏）；小波沿坡向（布料被来回推挤出的细褶）。
+  * 小波只落在第二次细分之后的环上（第 2 级起）：第 1 级的环完全不受它影响，
+    幅度从第 1、2 级的交界处为 0，线性长到自由边的满幅。
 
-某一周期能否落在某一环上取决于采样：环顶点数 n 必须是周期数 N 的
-整数倍且 n/N ≥ 2（2 即隔点交错的极限）。因此细波只会在细分后的环上
-出现，第一级环上则表现为隔点交错。
+缝线处的外张角默认继承裙身：取裙身在裙摆处的张角（body_end_angle），
+褶边与裙身在缝线处就是相切的。
+
+某一周期能否落在某一环上还取决于采样：环顶点数 n 必须是周期数 N 的
+整数倍且 n/N ≥ 2（2 即隔点交错的极限）。
 """
 
 import math
@@ -31,10 +37,10 @@ class RuffleParams:
         'flare_power', 'body_rows', 'base_segments',
         # 褶边
         'levels', 'rows_per_level', 'ruffle_width',
-        'flare_seam', 'flare_edge', 'row_bias', 'transition',
+        'seam_follow_body', 'flare_seam', 'flare_edge', 'row_bias', 'transition',
         # 波浪
         'waves_big', 'amp_big', 'phase_big', 'big_power',
-        'waves_small', 'amp_small', 'phase_small', 'small_seam',
+        'waves_small', 'amp_small', 'phase_small',
         'jitter', 'seed',
         # 层数
         'tiers', 'tier2_scale', 'tier2_phase',
@@ -54,8 +60,9 @@ class RuffleParams:
         self.levels = 2              # 细分级数
         self.rows_per_level = 3      # 每级行数
         self.ruffle_width = 0.55     # 褶边宽度
-        self.flare_seam = 70.0       # 缝线处外张角（度）
-        self.flare_edge = 55.0       # 自由边外张角（度）
+        self.seam_follow_body = True # 缝线处外张角自动继承裙身在裙摆处的张角
+        self.flare_seam = 55.0       # 缝线处外张角（度），仅在取消继承时使用
+        self.flare_edge = 80.0       # 自由边外张角（度）：从缝线处的裙身张角摊到接近水平
         self.row_bias = 1.2          # 行距偏向缝线，大于 1 时缝线一侧更密
         self.transition = TRANSITION_TRI
 
@@ -63,10 +70,9 @@ class RuffleParams:
         self.amp_big = 0.22          # 大波在自由边的幅度
         self.phase_big = 0.0         # 大波相位（度）
         self.big_power = 0.9         # 大波幅度从缝线到自由边的增长指数
-        self.waves_small = 48        # 小周期：一圈的细齿数，0 表示不加
-        self.amp_small = 0.06        # 小波在自由边的幅度
+        self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
+        self.amp_small = 0.04        # 小波在自由边的幅度
         self.phase_small = 0.0       # 小波相位（度）
-        self.small_seam = 0.7        # 小波在缝线处的幅度占自由边的比例
         self.jitter = 0.0            # 每个波幅度的随机起伏比例
         self.seed = 0                # 随机种子
 
@@ -180,10 +186,28 @@ def _add_circle_ring(verts, n, radius, z):
     return base
 
 
-def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, rng, info):
+def body_end_angle(p):
+    """裙身在裙摆处的张角（弧度）：最后一段裙身与竖直下垂方向的夹角。
+
+    取的是网格里实际存在的最后一段（倒数第二环到裙摆环），不是轮廓曲线的导数，
+    这样褶边接上去之后与裙身的面真正相切。
+    """
+    rows = max(1, int(p.body_rows))
+    t_prev = (rows - 1) / rows
+    r_prev = p.waist_radius + (p.hem_radius - p.waist_radius) * (t_prev ** p.flare_power)
+    return math.atan2(p.hem_radius - r_prev, p.skirt_length / rows)
+
+
+def seam_angle(p):
+    """褶边在缝线处的外张角（弧度）：默认继承裙身，取消继承后取手动的值。"""
+    return body_end_angle(p) if p.seam_follow_body else radians(p.flare_seam)
+
+
+def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, beta_seam, rng, info):
     """从缝线环 seam_base（n0 个顶点）向下长出一条褶边。
 
     第 k 行的环向参数 v_k = (k/K)^row_bias；第 L 级的环有 n0·2^L 个顶点。
+    beta_seam 是缝线处的外张角（弧度）。
     """
     levels = max(1, int(p.levels))
     per_level = max(1, int(p.rows_per_level))
@@ -197,15 +221,19 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, rng, in
         info['waves_big'] = big.count
         info['waves_small'] = small.count if small else 0
 
-    beta0 = radians(p.flare_seam)
+    beta0 = beta_seam
     beta1 = radians(p.flare_edge)
     q_h = q_o = 0.0      # 轮廓在 (H, O) 基下的累计偏移
     v_prev = 0.0
     prev_base, prev_n = seam_base, n0
+    # 小波只落在第 2 级起的环上。第 1 级的最后一行是它与第 2 级的交界，幅度为 0，
+    # 往自由边线性长到满幅；细分级数为 1 时没有第 2 级，小波完全不出现。
+    v_small = (per_level / total) ** p.row_bias
 
     for k in range(1, total + 1):
         v = (k / total) ** p.row_bias
-        n = n0 << ((k - 1) // per_level + 1)
+        level = (k - 1) // per_level + 1
+        n = n0 << level
 
         # 外张角随 v 变化，沿折线累积轮廓
         beta_mid = beta0 + (beta1 - beta0) * (v_prev + v) * 0.5
@@ -216,20 +244,18 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, rng, in
         sb = sin(beta0 + (beta1 - beta0) * v)
 
         a_big = p.amp_big * (v ** p.big_power) * big.gain(n)
-        a_small = (p.amp_small * (p.small_seam + (1.0 - p.small_seam) * v) * small.gain(n)
-                   if small else 0.0)
+        a_small = (p.amp_small * ((v - v_small) / (1.0 - v_small)) * small.gain(n)
+                   if small and level >= 2 else 0.0)
 
         base = len(verts)
         for j in range(n):
             u = j / n
             s, t, h = loop.sample(u)
             o = _cross(h, t)
-            d = a_big * big.value(u)
-            if small:
-                d += a_small * small.value(u)
-            # N̂ = cb·O - sb·H（外张角为 0 时指向外，为 90 时指向上）
-            kh = q_h - sb * d
-            ko = q_o + cb * d
+            d = a_big * big.value(u)                          # 沿法向 N̂ = cb·O − sb·H
+            e = a_small * small.value(u) if small else 0.0    # 沿坡向 D̂ = cb·H + sb·O，与 N̂ 垂直
+            kh = q_h - sb * d + cb * e
+            ko = q_o + cb * d + sb * e
             verts.append((s[0] + kh * h[0] + ko * o[0],
                           s[1] + kh * h[1] + ko * o[1],
                           s[2] + kh * h[2] + ko * o[2]))
@@ -263,12 +289,19 @@ def count_vertices(p):
 
 
 def wave_info(p):
-    """第一层褶边实际使用的周期数（吸附到约数之后），不生成网格。"""
+    """第一层褶边实际使用的周期数（吸附到约数之后），不生成网格。
+
+    small_on 表示小波是否真的会出现：它只落在第 2 级起的环上，
+    细分级数为 1 时没有第 2 级，小波不会出现。
+    """
     n_ref = 2 * _ring_count(p)
     big = _Wave(p.waves_big, p.phase_big, n_ref, 0.0, random.Random(0))
     small = (_Wave(p.waves_small, p.phase_small, n_ref, 0.0, random.Random(0))
              if int(p.waves_small) > 0 else None)
-    return {'waves_big': big.count, 'waves_small': small.count if small else 0}
+    return {'waves_big': big.count,
+            'waves_small': small.count if small else 0,
+            'small_on': small is not None and max(1, int(p.levels)) >= 2,
+            'seam_angle': math.degrees(seam_angle(p))}
 
 
 def build_skirt(p):
@@ -298,14 +331,16 @@ def build_skirt(p):
     hem_z = z - p.skirt_length
 
     info = {}
+    beta_seam = seam_angle(p)
     _add_frill(verts, faces, p, CircleLoop(p.hem_radius, hem_z),
-               ring_bases[-1], n0, p.ruffle_width, 0.0, rng, info)
+               ring_bases[-1], n0, p.ruffle_width, 0.0, beta_seam, rng, info)
+    info['seam_angle'] = math.degrees(beta_seam)
 
     if int(p.tiers) >= 2:
         gap = 0.02 * p.hem_radius + 1e-4
         base2 = _add_circle_ring(verts, n0, p.hem_radius - gap, hem_z)
         _add_frill(verts, faces, p, CircleLoop(p.hem_radius - gap, hem_z),
-                   base2, n0, p.ruffle_width * p.tier2_scale, p.tier2_phase, rng, None)
+                   base2, n0, p.ruffle_width * p.tier2_scale, p.tier2_phase, beta_seam, rng, None)
 
     if p.scale != 1.0:
         verts = [(x * p.scale, y * p.scale, z * p.scale) for x, y, z in verts]

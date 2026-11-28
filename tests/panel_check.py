@@ -127,7 +127,9 @@ def validate(trace, label, valid_icons):
                 assert value in items, f"[{label}] {button.idname}.{name} 不是合法取值: {value!r}"
 
 
-def check_operator(rna, draw, overrides, label, valid_icons, shown=(), hidden=(), preset_table=None):
+def check_operator(rna, draw, overrides, label, valid_icons, shown=(), hidden=(),
+                   preset_table=None, greyed_rows=0, notes=()):
+    """greyed_rows：应被灰掉的行数；notes：应出现的提示文字。"""
     trace = draw_operator(rna, draw, overrides)
     validate(trace, label, valid_icons)
 
@@ -146,6 +148,10 @@ def check_operator(rna, draw, overrides, label, valid_icons, shown=(), hidden=()
     leaked = sorted(set(hidden) & props)
     assert not missing, f"[{label}] 应显示却没显示的控件: {missing}"
     assert not leaked, f"[{label}] 不该显示却显示了的控件: {leaked}"
+    disabled = sum(1 for attrs in trace.children("row") if attrs.get("enabled") is False)
+    assert disabled == greyed_rows, f"[{label}] 灰掉的行数 {disabled} != 期望 {greyed_rows}"
+    for note in notes:
+        assert note in trace.labels(), f"[{label}] 缺少提示“{note}”，实际画了: {trace.labels()}"
     print(f"  F9 面板 [{label}] OK  控件 {len(props)} 项，按钮 {len(trace.operators())} 个")
 
 
@@ -208,13 +214,22 @@ SHELL_CASES = [
      ("ellipse_ratio", "aperture_pinch", "rib_amplitude")),
 ]
 
+# 细分级数不足 2 时，小波不会出现，面板要说明原因
+SMALL_WAVE_NOTE = "小波只出现在第二次细分之后，请把细分级数调到 2 以上"
+
 SKIRT_CASES = [
-    ("默认", {}, ("small_seam", "phase_small"), ("seed", "tier2_scale", "tier2_phase")),
-    ("无小周期", dict(waves_small=0), (), ("small_seam", "phase_small")),
+    # (标签, 覆盖的属性, 应显示的控件, 应隐藏的控件, 其他期望)
+    # 缝线处默认继承裙身的张角：手动角度仍然显示，但灰掉
+    ("默认", {}, ("seam_follow_body", "flare_seam", "phase_small"),
+     ("seed", "tier2_scale", "tier2_phase"), dict(greyed_rows=1)),
+    ("手动缝线角度", dict(seam_follow_body=False), ("seam_follow_body", "flare_seam"), (),
+     dict(greyed_rows=0)),
+    ("无小周期", dict(waves_small=0), ("seam_follow_body",), ("phase_small",)),
+    ("只有一级细分", dict(levels=1), ("phase_small",), (), dict(notes=(SMALL_WAVE_NOTE,))),
     ("随机起伏", dict(jitter=0.3), ("seed",), ()),
     ("双层", dict(tiers=2), ("tier2_scale", "tier2_phase"), ("seed",)),
     ("无小周期 + 随机 + 双层", dict(waves_small=0, jitter=0.5, tiers=2),
-     ("seed", "tier2_scale", "tier2_phase"), ("small_seam", "phase_small")),
+     ("seed", "tier2_scale", "tier2_phase"), ("phase_small",)),
 ]
 
 
@@ -232,9 +247,13 @@ def main():
     table = [(meta['label'], "meshgen.add_ruffle_skirt", meta['params'])
              for meta in skirt_presets.PRESETS.values()]
     rna = operator_rna("meshgen.add_ruffle_skirt")
-    for label, overrides, shown, hidden in SKIRT_CASES:
+    for case in SKIRT_CASES:
+        label, overrides, shown, hidden = case[:4]
+        extra = dict(case[4]) if len(case) > 4 else {}
+        # 缝线处默认继承裙身的张角，此时手动角度那一行灰掉；取消继承后恢复可编辑
+        extra.setdefault("greyed_rows", 1 if overrides.get("seam_follow_body", True) else 0)
         check_operator(rna, MESHGEN_OT_add_ruffle_skirt.draw, overrides, label, valid_icons,
-                       shown, hidden, preset_table=table)
+                       shown, hidden, preset_table=table, **extra)
 
     print("== N 面板 ==")
     panel = bpy.types.VIEW3D_PT_mesh_generator

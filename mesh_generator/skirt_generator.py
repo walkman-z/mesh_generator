@@ -20,11 +20,11 @@ KIND = 'SKIRT'
 
 _D = RuffleParams()
 
-# 套用预设时保持当前值的参数：裙身尺寸与轮廓、细分、过渡带拓扑、显示。
+# 套用预设时保持当前值的参数：裙身尺寸与轮廓、细分、过渡带拓扑、缝线角度的来源、显示。
 # 褶边和波浪的形状参数回到默认值，再写入预设列出的项，这样预设的结果是确定的。
 PRESET_KEEP = ("waist_radius", "hem_radius", "skirt_length", "waistband_height",
-               "flare_power", "body_rows", "base_segments", "transition", "scale",
-               "smooth_shade")
+               "flare_power", "body_rows", "base_segments", "transition",
+               "seam_follow_body", "scale", "smooth_shade")
 
 
 def skirt_props(update=None):
@@ -59,9 +59,14 @@ def skirt_props(update=None):
             name="每级行数", default=_D.rows_per_level, min=1, soft_max=16, **options),
         'ruffle_width': FloatProperty(
             name="褶边宽度", default=_D.ruffle_width, min=0.001, soft_max=5.0, **options),
+        'seam_follow_body': BoolProperty(
+            name="缝线处跟随裙身", default=_D.seam_follow_body,
+            description="褶边在缝线处的外张角自动取裙身在裙摆处的张角，二者相切；取消后可手动填写",
+            **options),
         'flare_seam': FloatProperty(
             name="缝线处外张角 (°)", default=_D.flare_seam, min=0.0, max=180.0,
-            description="褶边在缝线处与竖直下垂方向的夹角，90 为水平向外", **options),
+            description="褶边在缝线处与竖直下垂方向的夹角，90 为水平向外；仅在取消“缝线处跟随裙身”后使用",
+            **options),
         'flare_edge': FloatProperty(
             name="自由边外张角 (°)", default=_D.flare_edge, min=0.0, max=180.0,
             description="褶边在自由边处与竖直下垂方向的夹角", **options),
@@ -90,15 +95,13 @@ def skirt_props(update=None):
             description="幅度从缝线到自由边的增长曲线，越大越集中在自由边", **options),
         'waves_small': IntProperty(
             name="小周期数", default=_D.waves_small, min=0, max=2048,
-            description="细齿一圈的数量，0 表示不加小周期", **options),
+            description="细褶一圈的数量，0 表示不加小周期。小波只出现在第二次细分之后的环上",
+            **options),
         'amp_small': FloatProperty(
             name="小波幅度", default=_D.amp_small, min=0.0, soft_max=1.0,
-            description="小波在自由边处的幅度", **options),
+            description="小波在自由边处的幅度；方向与大波垂直，在褶边面内沿坡向", **options),
         'phase_small': FloatProperty(
             name="小波相位 (°)", default=_D.phase_small, min=-360.0, max=360.0, **options),
-        'small_seam': FloatProperty(
-            name="小波缝线保留", default=_D.small_seam, min=0.0, max=1.0,
-            description="小波在缝线处的幅度占自由边幅度的比例", **options),
         'jitter': FloatProperty(
             name="随机起伏", default=_D.jitter, min=0.0, max=1.0,
             description="每个波的幅度随机加减的比例，0 为严格周期", **options),
@@ -174,10 +177,16 @@ class MESHGEN_OT_add_ruffle_skirt(Operator):
         context.view_layer.objects.active = obj
 
         info = _info_of(obj)
+        if not info['waves_small']:
+            small = "无"
+        elif info['small_on']:
+            small = str(info['waves_small'])
+        else:
+            small = "{}（需要细分级数 ≥ 2）".format(info['waves_small'])
         ms = (time.perf_counter() - t0) * 1000
-        self.report({'INFO'}, "褶边裙子：{} 顶点 / {} 面，大周期 {}，小周期 {}，耗时 {:.0f} ms".format(
-            len(mesh.vertices), len(mesh.polygons), info['waves_big'],
-            info['waves_small'] or '无', ms))
+        self.report({'INFO'}, "褶边裙子：{} 顶点 / {} 面，大周期 {}，小周期 {}，缝线处 {:.1f}°，耗时 {:.0f} ms".format(
+            len(mesh.vertices), len(mesh.polygons), info['waves_big'], small,
+            info['seam_angle'], ms))
         return {'FINISHED'}
 
     def draw(self, context):
@@ -193,7 +202,7 @@ class MESHGEN_OT_add_ruffle_skirt(Operator):
 
 
 def _info_of(obj):
-    """周期数吸附后的结果，只用于算子的状态栏提示。"""
+    """周期数吸附后的结果和缝线处的张角，只用于算子的状态栏提示。"""
     params = RuffleParams()
     settings = getattr(obj, SETTINGS)
     for name in RuffleParams.__slots__:
@@ -233,8 +242,15 @@ def draw_params(layout, s):
     layout.separator()
     layout.label(text="褶边", icon='MOD_SIMPLEDEFORM')
     layout.prop(s, "ruffle_width")
+    layout.prop(s, "seam_follow_body")
     row = layout.row(align=True)
-    row.prop(s, "flare_seam")
+    if s.seam_follow_body:
+        # 自动继承裙身时手动值不起作用：仍然显示，但灰掉
+        manual = row.row(align=True)
+        manual.enabled = False
+        manual.prop(s, "flare_seam")
+    else:
+        row.prop(s, "flare_seam")
     row.prop(s, "flare_edge")
     row = layout.row(align=True)
     row.prop(s, "levels")
@@ -253,8 +269,9 @@ def draw_params(layout, s):
     row.prop(s, "waves_small")
     row.prop(s, "amp_small")
     if s.waves_small > 0:
-        layout.prop(s, "small_seam")
         layout.prop(s, "phase_small")
+        if s.levels < 2:
+            layout.label(text="小波只出现在第二次细分之后，请把细分级数调到 2 以上", icon='INFO')
     row = layout.row(align=True)
     row.prop(s, "jitter")
     if s.jitter > 0.0:

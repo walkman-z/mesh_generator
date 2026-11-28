@@ -6,7 +6,7 @@
 PRESETS = {
     'SINGLE': {
         'label': "单层褶边",
-        'desc': "一层褶边，大波上叠细齿",
+        'desc': "一层褶边，大波配细褶",
         'params': dict(tiers=1),
     },
     'DOUBLE': {
@@ -22,8 +22,8 @@ PRESETS = {
     },
     'FINE': {
         'label': "密褶",
-        'desc': "三级细分，细齿为主的密褶",
+        'desc': "三级细分，细褶为主的密褶",
         'params': dict(tiers=1, levels=3, rows_per_level=3, waves_big=16,
-                       amp_big=0.14, amp_small=0.08, small_seam=0.85),
+                       amp_big=0.14, amp_small=0.08),
     },
 }

@@ -13,12 +13,10 @@ sys.path.insert(0, WS + r"\tests")
 import render_utils as u  # noqa: E402
 
 VARIANTS = [
-    dict(),
-    dict(amp_big=0.18, big_power=0.9, amp_small=0.06, small_seam=0.7),
-    dict(amp_big=0.22, big_power=0.9, amp_small=0.06, small_seam=0.7,
-         flare_seam=70.0, flare_edge=55.0, ruffle_width=0.55),
-    dict(amp_big=0.22, big_power=0.9, amp_small=0.06, small_seam=0.7,
-         flare_seam=70.0, flare_edge=55.0, ruffle_width=0.55, waves_big=8),
+    dict(),                                        # 默认：缝线处继承裙身张角，小波在第二级沿坡向
+    dict(seam_follow_body=False, flare_seam=70.0),  # 手动填缝线角度（70°，和裙身的 35° 对不上）
+    dict(waves_small=0),                           # 不加小波
+    dict(levels=1),                                # 只有一次细分：小波不出现
 ]
 
 COLS = 2          # 每行几个，多余的折到后一行
