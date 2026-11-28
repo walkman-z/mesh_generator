@@ -74,7 +74,8 @@ def draw_frill(layout, context, obj):
 
     if settings.rebuild_error:
         layout.label(text=settings.rebuild_error, icon='ERROR')
-    layout.operator("meshgen.detach_frill", text="解除这条褶边的关联", icon='X')
+    layout.operator("meshgen.detach_frill", text="解除这条褶边的关联（保留几何）", icon='X')
+    layout.operator("meshgen.delete_frill", text="删除这条褶边（删掉几何）", icon='TRASH')
 
 
 class VIEW3D_PT_mesh_generator(Panel):
@@ -192,15 +193,39 @@ class MESHGEN_OT_detach_frill(Operator):
         if settings is None or not settings.is_generated:
             self.report({'WARNING'}, "没有关联中的边界褶边")
             return {'CANCELLED'}
-        # 只清标记与环记录（不能用 property_unset：实测它会崩掉 Blender，见 live.detach）
-        settings.is_generated = False
-        settings.loop_data = ""
-        settings.rebuild_error = ""
+        # 只清标记与全部内部记录（不能用 property_unset：实测它会崩 Blender）。
+        # 必须把 vertex_base / expected_count / loop_data 一起清掉，否则残留的
+        # 记录会让下次生成把旧褶边当成原网格，叠出新的一层。
+        frill_generator.clear_frill_state(settings)
+        return {'FINISHED'}
+
+
+class MESHGEN_OT_delete_frill(Operator):
+    """把这条褶边的几何整个删掉，还原成生成前的网格（想挪位置或在别处重做时用）"""
+    bl_idname = "meshgen.delete_frill"
+    bl_label = "删除这条褶边"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = obj.meshgen_frill if obj is not None else None
+        if settings is None or not settings.loop_data:
+            self.report({'WARNING'}, "这个物体上没有可删除的边界褶边")
+            return {'CANCELLED'}
+        ok, error = frill_generator.delete_frill_geometry(obj, settings)
+        if not ok:
+            self.report({'ERROR'}, "删除失败：" + error)
+            return {'CANCELLED'}
+        # 几何已经删干净，记录也彻底清空。
+        # （解除关联时才需要保留 orig，供下次生成前清理残留；删除没有残留可清。）
+        frill_generator.clear_frill_state(settings)
+        with live.suspended():
+            settings.loop_data = ""
         return {'FINISHED'}
 
 
 _classes = (VIEW3D_PT_mesh_generator, MESHGEN_OT_apply_preset, MESHGEN_OT_detach,
-           MESHGEN_OT_detach_frill)
+           MESHGEN_OT_detach_frill, MESHGEN_OT_delete_frill)
 
 
 def register():

@@ -221,6 +221,88 @@ def _loop_of(obj, settings):
     return BoundaryLoop(points, tangents, drops), seam, normals, ""
 
 
+def delete_frill_geometry(obj, settings):
+    """把这条褶边的几何从网格里删掉，还原成生成前的原网格。返回 (ok, 提示)。
+
+    用生成时记录的原网格顶点坐标集合判别：不在集合里的顶点就是褶边的，
+    它们参与的面整体删掉。原网格（含焊死的环）一个顶点都不动。
+    编辑模式与物体模式都支持。
+    """
+    import json
+    try:
+        orig_keys = set(tuple(co) for co in json.loads(settings.loop_data).get("orig", []))
+    except (AttributeError, ValueError):
+        return False, "环记录缺失，无法定位这条褶边的几何"
+    if not orig_keys:
+        return False, "环记录里没有原网格顶点信息，无法删除"
+
+    me = obj.data
+    in_edit = obj.mode == 'EDIT'
+    bm = bmesh.from_edit_mesh(me) if in_edit else bmesh.new()
+    if not in_edit:
+        bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    bm.verts.ensure_lookup_table()
+
+    def is_frill(v):
+        return tuple(round(c, 6) for c in v.co) not in orig_keys
+
+    faces = [f for f in bm.faces if any(is_frill(v) for v in f.verts)]
+    for f in faces:
+        bm.faces.remove(f)
+    bm.verts.ensure_lookup_table()
+    for v in [v for v in bm.verts if is_frill(v)]:
+        bm.verts.remove(v)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+
+    if in_edit:
+        bmesh.update_edit_mesh(me)
+    else:
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+    return True, ""
+
+
+def clear_frill_state(settings):
+    """把参数组恢复成“没有关联中的褶边”。
+
+    故意**保留 loop_data**：里面有原网格顶点的坐标集合（orig），是识别“网格里
+    哪些几何属于褶边”的唯一依据。解除关联后旧褶边还留在网格里，如果连 orig
+    一起清了，下次生成时就会把旧褶边当成原网格的一部分，叠出新的一层。
+    add_frill 会先用这份记录清掉残留褶边，再记新的。
+    """
+    with live.suspended():
+        settings.is_generated = False
+        settings.rebuild_error = ""
+        settings.vertex_base = 0
+        settings.expected_count = 0
+
+
+def has_leftover_frill(obj, settings):
+    """网格里是否还留着上次生成、现在已经解除关联的褶边几何。"""
+    import json
+    try:
+        orig = json.loads(settings.loop_data).get("orig", [])
+    except (AttributeError, ValueError):
+        return False
+    if not orig:
+        return False
+    orig_keys = set(tuple(co) for co in orig)
+    me = obj.data
+    in_edit = obj.mode == 'EDIT'
+    bm = bmesh.from_edit_mesh(me) if in_edit else bmesh.new()
+    if not in_edit:
+        bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    leftover = any(tuple(round(c, 6) for c in v.co) not in orig_keys for v in bm.verts)
+    if not in_edit:
+        bm.free()
+    return leftover
+
+
 def regenerate(obj):
     """按物体上存的参数重挂褶边：bmesh 增量，原网格一字不动。
 
@@ -347,15 +429,14 @@ class MESHGEN_OT_add_frill(Operator):
 
     def execute(self, context):
         t0 = time.perf_counter()
-        ok, indices, points, normals, error = read_boundary_loop(context)
         obj = context.edit_object
-        if not ok:
-            self.report({'ERROR'}, error)
+        if obj is None or obj.type != 'MESH' or context.mode != 'EDIT_MESH':
+            self.report({'ERROR'}, "请在网格物体的编辑模式下选中一圈边界循环边")
             return {'CANCELLED'}
+        settings = getattr(obj, SETTINGS)
 
         # 该物体上已有一条关联中的褶边：先生成新的会把参数组覆盖——按用户的
         # 顺序生成工作流，这里直接拒绝，提示先解除
-        settings = getattr(obj, SETTINGS)
         if settings.is_generated:
             self.report({'ERROR'}, "这个物体上已有一条关联中的褶边；请先解除关联（或继续调它的参数），"
                                    "定型后再生成下一条")
@@ -367,6 +448,21 @@ class MESHGEN_OT_add_frill(Operator):
         if live.settings_attr(obj, *panels._ATTRS) is not None:
             live.detach(obj, *panels._ATTRS)
             self.report({'INFO'}, "已解除该物体的生成器参数关联（避免整块重建抹掉褶边）")
+
+        # 物体上残留着上次生成、后来解除关联的褶边几何：先把它删掉。
+        # 否则下一步记录 orig 时会把旧褶边当成原网格，新褶边叠在旧褶边之上。
+        if has_leftover_frill(obj, settings):
+            ok, error = delete_frill_geometry(obj, settings)
+            if not ok:
+                self.report({'ERROR'}, "清理上次的褶边失败：" + error)
+                return {'CANCELLED'}
+            self.report({'INFO'}, "已清理网格里上次残留的褶边几何")
+
+        # 读环必须放在清理之后：清理会删面删点，之前记下的顶点索引就失效了
+        ok, indices, points, normals, error = read_boundary_loop(context)
+        if not ok:
+            self.report({'ERROR'}, error)
+            return {'CANCELLED'}
 
         # 把算子参数存到物体上并记录环。同时记下原网格全部顶点的坐标：
         # 重挂时靠“坐标是否属于原网格”判别要删的褶边，不依赖顶点索引

@@ -310,6 +310,7 @@ def main():
                 if b.params.get("kind") == frill_generator.KIND}
         assert have == want, f"褶边预设按钮不对:\n  面板 {have}\n  预设 {want}"
         assert trace.operators("meshgen.detach_frill"), "应有关联中的解除按钮"
+        assert trace.operators("meshgen.delete_frill"), "应有删除褶边按钮"
         legal = {p.identifier for p in cube.meshgen_frill.bl_rna.properties} - {"rna_type", "name"}
         props = set(trace.props())
         assert props <= legal, f"褶边参数引用了不存在的属性: {sorted(props - legal)}"

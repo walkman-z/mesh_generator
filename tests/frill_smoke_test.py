@@ -357,4 +357,75 @@ assert bpy.ops.meshgen.detach_frill() == {'FINISHED'}
 assert not s2.is_generated and len(mesh2.polygons) == faces_before_detach, "解除不应改动网格"
 assert bpy.ops.meshgen.add_frill() == {'FINISHED'}, "解除后应可再次生成"
 print(f"  已关联再生成被拒绝；解除后网格保留 {faces_before_detach} 面、可再生成 ✓")
+print("== 解除关联 / 删除褶边 / 再生成 ==")
+def mk_cyl(name, n=12):
+    m = bpy.data.meshes.new(name)
+    b = bmesh.new()
+    bot_v, top_v = [], []
+    for i in range(n):
+        th = 2*math.pi*i/n
+        bot_v.append(b.verts.new((math.cos(th), math.sin(th), 0.0)))
+        top_v.append(b.verts.new((math.cos(th), math.sin(th), 1.0)))
+    for i in range(n):
+        j = (i+1) % n
+        b.faces.new((bot_v[i], bot_v[j], top_v[j], top_v[i]))
+    b.faces.new(tuple(top_v))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    b.normal_update()
+    b.to_mesh(m); b.free(); m.update()
+    o = bpy.data.objects.new(name, m)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+def enter_sel(o):
+    if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode='EDIT')
+    b = bmesh.from_edit_mesh(o.data)
+    b.edges.ensure_lookup_table()
+    for e in b.edges:
+        e.select = (e.verts[0].co.z < 0.5 and e.verts[1].co.z < 0.5)
+    bmesh.update_edit_mesh(o.data)
+
+def sizes(o):
+    if o.mode == 'EDIT':
+        b = bmesh.from_edit_mesh(o.data); return len(b.verts), len(b.faces)
+    return len(o.data.vertices), len(o.data.polygons)
+
+# 1) 解除关联后再生成：不能叠加第二层褶边
+o1 = mk_cyl("t_detach")
+enter_sel(o1)
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+bpy.ops.object.mode_set(mode='OBJECT')
+first = sizes(o1)
+bpy.context.view_layer.objects.active = o1
+assert bpy.ops.meshgen.detach_frill() == {'FINISHED'}
+assert o1.meshgen_frill.loop_data, "解除关联后必须保留 orig 记录（否则下次会叠加）"
+enter_sel(o1)
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+bpy.ops.object.mode_set(mode='OBJECT')
+assert sizes(o1) == first, f"解除后再生成叠加了：{first} -> {sizes(o1)}"
+bpy.data.objects.remove(o1, do_unlink=True)
+
+# 2) 删除褶边：几何回到原网格，记录清空
+o2 = mk_cyl("t_delete")
+enter_sel(o2)
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+bpy.ops.object.mode_set(mode='OBJECT')
+after_gen = sizes(o2)
+bpy.context.view_layer.objects.active = o2
+assert bpy.ops.meshgen.delete_frill() == {'FINISHED'}
+assert sizes(o2) == (24, 13), f"删除后没回到原网格：{sizes(o2)}（应为 24 顶点 13 面）"
+s2 = o2.meshgen_frill
+assert not s2.is_generated and s2.loop_data == "", "删除后记录应彻底清空"
+
+# 3) 删除后再生成
+enter_sel(o2)
+assert bpy.ops.meshgen.add_frill() == {'FINISHED'}
+bpy.ops.object.mode_set(mode='OBJECT')
+assert sizes(o2) == after_gen, f"删除后再生成规模不对：{sizes(o2)} vs {after_gen}"
+bpy.data.objects.remove(o2, do_unlink=True)
+print("  解除不叠加 / 删除回原网格 / 删除后可重生成 ✓")
+
 print("FRILL_SMOKE_OK")
