@@ -40,9 +40,23 @@ Blender 中 `Edit > Preferences > Add-ons > 右上角 ▼ > Install from Disk...
 > 开发调试时用隔离环境跑自动化测试（见 `AGENTS.md`），
 > 不要把测试用的安装写进日常使用的 Blender 用户配置。
 
+## 快速上手
+
+插件没有 N 面板。入口在“添加”菜单里，参数在添加之后弹出的调整面板里。
+
+1. 鼠标放在 3D 视图里，`Shift+A > 网格（Mesh）`，拉到菜单最下面：
+   “海螺/贝壳”和“褶边裙子”。这个菜单打开后可以直接打字筛选。
+   物体生成在 3D 游标处。
+2. 鼠标留在 3D 视图里按 `F9`，打开参数面板（视图左下角的小面板点开也是它）。
+   面板第一行是预设按钮，下面是全部参数，改哪个都会立刻重新生成。
+
+限制：参数面板只对“刚做的这一步”有效。一旦做了别的操作（移动物体、
+再加一个物体），之前那个物体的参数就调不回来了，只能重新加一个。
+生成出来的是普通网格，可以直接编辑。
+
 ## 海螺/贝壳
 
-`View3D > Add > Mesh > 海螺/贝壳`
+`Shift+A > 网格（Mesh） > 海螺/贝壳`
 
 壳尖朝上、体螺层在底、底面落在 z = 0。壳形主要由三个量决定：每圈增长率、
 截面高宽比、螺环叠压率；壳体厚度比和轴向螺距默认（设为 0）由它们自动求出，
@@ -68,7 +82,7 @@ Blender 中 `Edit > Preferences > Add-ons > 右上角 ▼ > Install from Disk...
 
 ## 褶边裙子
 
-`View3D > Add > Mesh > 褶边裙子`
+`Shift+A > 网格（Mesh） > 褶边裙子`
 
 裙子是一摞闭合环。裙身（腰头 + 裙体）每环顶点数固定；从缝线往下，
 褶边按“级”逐级把每环顶点数翻倍，级与级之间是 2:1 过渡带。
@@ -111,6 +125,7 @@ BLENDER="D:/SOFTWEAR/blender-5.2-stock/blender.exe"
 run() { "$BLENDER" --background --factory-startup --python "$@"; }
 
 run tests/icon_check.py         # 面板里用到的图标名都存在（无头模式不画面板，只能扫源码）
+run tests/panel_check.py        # 面板 draw() 各分支：属性名、算子名、图标、预设按钮、条件显示
 run tests/smoke_test.py          # 海螺：自动贴合公式、不漏缝不变量、朝向、拓扑、预设
 run tests/geometry_check.py      # 海螺：法线朝向、流形边、尖端收口
 run tests/skirt_smoke_test.py    # 裙子：过渡带拓扑、朝向一致性、边界边、采样规则
@@ -139,7 +154,8 @@ tests/
   smoke_test.py        geometry_check.py      skirt_smoke_test.py
   render_preview.py    render_skirt.py        run_tests.sh
   render_utils.py      render_shell_grid.py   render_skirt_grid.py
-  icon_check.py        pixel_check.py         verify_installed.py
+  icon_check.py        panel_check.py         verify_installed.py
+  pixel_check.py
 tools/
   install_local.py     # 装进本机 Blender 的用户目录，只新增或替换 mesh_generator
 ```

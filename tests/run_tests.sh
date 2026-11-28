@@ -17,6 +17,7 @@ export BLENDER_USER_EXTENSIONS="$ROOT/.blender_test/extensions"
 run() { "$BLENDER_BIN" --background --factory-startup --python-exit-code 1 --python "$@"; }
 
 run tests/icon_check.py
+run tests/panel_check.py
 run tests/smoke_test.py
 run tests/geometry_check.py
 run tests/skirt_smoke_test.py
