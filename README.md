@@ -9,13 +9,33 @@ Blender 5.2 参数化网格生成插件，用参数化方式生成规律性物�
 
 ## 安装
 
+### 本机（已装好）
+
+2026-11-28 已装进本机 Blender：`D:\SOFTWEAR\blender-userdata-5.2\scripts\addons\mesh_generator\`。
+桌面上的三个 Blender（基准版 / 基线版 / 物理版）共用这份配置，都能用。
+
+启用：`编辑 > 偏好设置 > 插件`，搜索“网格生成器”，勾选。
+
+插件代码有更新后，在仓库根目录执行（系统 Python 3，不需要 Blender）：
+
+```bash
+python tools/install_local.py          # 安装或更新到 HEAD 提交的版本
+python tools/install_local.py --check  # 只核对已安装版本与 HEAD 是否一致
+```
+
+脚本只新增或替换这一个目录，不启动 Blender、不碰 `userpref.blend`，
+并在安装前后对 `config/` 做哈希比对。它不会替你启用插件，启用请在 Blender 里勾选。
+
+### 其他机器
+
 ```bash
 # 仓库根目录；产物在 dist/（已加入 .gitignore）
 git archive --format=zip HEAD mesh_generator -o dist/mesh_generator.zip
 ```
 
-Blender 中 `Edit > Preferences > Add-ons > 右上角 ▼ > Install from Disk...`，
-选择 `dist/mesh_generator.zip`，再勾选启用 "网格生成器 (Mesh Generator)"。
+Blender 中 `Edit > Preferences > Add-ons > 右上角 ▼ > Install from Disk...`，选择
+`dist/mesh_generator.zip`（5.2 会识别传统插件包；把 zip 拖进 Blender 窗口也可以），
+再勾选启用 "网格生成器 (Mesh Generator)"。
 
 > 开发调试时用隔离环境跑自动化测试（见 `AGENTS.md`），
 > 不要把测试用的安装写进日常使用的 Blender 用户配置。
@@ -119,7 +139,9 @@ tests/
   smoke_test.py        geometry_check.py      skirt_smoke_test.py
   render_preview.py    render_skirt.py        run_tests.sh
   render_utils.py      render_shell_grid.py   render_skirt_grid.py
-  icon_check.py        pixel_check.py
+  icon_check.py        pixel_check.py         verify_installed.py
+tools/
+  install_local.py     # 装进本机 Blender 的用户目录，只新增或替换 mesh_generator
 ```
 
 数学模型：

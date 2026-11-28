@@ -20,7 +20,7 @@
 
 - 真实用户配置目录 `C:\Users\ADMIN\AppData\Roaming\Blender Foundation\Blender\5.2` 是指向 `D:\SOFTWEAR\blender-userdata-5.2` 的**符号链接**，内含重度定制的 `userpref.blend`、`startup.blend`、扩展及多个手动备份（目录中存在 `userpref.blend.broken_*` 等文件，说明配置曾损坏，用户对此高度敏感）。
 - 因此：
-  - **禁止**向真实用户 scripts / extensions 目录安装或写入任何文件；
+  - **开发/测试流程中禁止**向真实用户 scripts / extensions 目录写入任何文件。用户明确要求安装或更新插件时，按下面「安装到用户的 Blender」一节办理；
   - **禁止**在开发/测试流程中保存用户偏好（`bpy.ops.wm.save_userpref`、`bpy.ops.wm.save_pref` 之类不得出现在任何脚本里）；
   - **禁止**以普通 GUI 方式带用户配置启动 Blender 做自动化验证。
 
@@ -41,6 +41,16 @@ export BLENDER_USER_SCRIPTS="D:/DEEPSEEK/网格生成器/.blender_test/scripts" 
 - `--background --factory-startup` 确保不读取真实 `startup.blend` / `userpref.blend`。
 - 上述组合已实测：`bpy.utils.script_paths()` 输出中只剩安装目录 scripts 和 `.blender_test/scripts`，不再出现 AppData 真实路径。
 - 临时安装插件做冒烟测试时，复制/链接到 `.blender_test/scripts/addons/`（或用 `--python` 加载），而不是装进用户目录。
+
+## 安装到用户的 Blender（仅在用户明确要求安装或更新时）
+
+2026-11-28 用户要求安装，已按下列方式装好；以后“更新已安装的插件”照此办理。
+
+- **位置**：`D:\SOFTWEAR\blender-userdata-5.2\scripts\addons\mesh_generator\`。插件目前是传统插件（`bl_info`）形态。桌面上的三个快捷方式共用这一份配置，装一次三个都能用：「Blender 5.2」= 基准版 5.2.0，「基线版」= 5.2.4 RC，「物理版」= PE 定制版。
+- **用 `python tools/install_local.py` 安装或更新**（系统 Python，不需要 Blender；`--check` 只核对已安装版本与 HEAD 是否一致）。它只新增或替换上面那一个目录：先把旧版本挪到配置目录之外再复制，任何一步失败都原样放回；工作区有未提交改动时拒绝安装。
+- **不要用脚本替用户启用插件或保存偏好。**“启用”记在 `userpref.blend` 里，而三个 Blender 版本共用它，从脚本重写有丢设置的风险。让用户在自己的 Blender 里勾选，由 Blender 自己保存。
+- **装完用 `tests/verify_installed.py` 验证**：隔离环境 + `PYTHONDONTWRITEBYTECODE=1`，从已安装的位置导入并把全部算子和预设跑一遍。脚本开头有防呆断言，环境不满足会直接中止。
+- **核对不要只听脚本自己的报告。**安装前后用 `find <用户数据目录> -type f -printf '%T@ %s %p'` 各拍一张全目录快照再比对，期望结果是：被删 0、被改 0、新增的只有 `mesh_generator/` 下的文件，`config/` 的哈希零差异。比对时注意 Git Bash 的路径形如 `/d/...`，和 Windows 风格的 `D:/...` 拼不到一起。
 
 ## 开发约定
 
