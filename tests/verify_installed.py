@@ -69,6 +69,11 @@ def main():
     assert obj.meshgen_shell.is_generated, "新建的物体没有存下参数"
     assert len(obj.data.vertices) > before_live, "改了参数之后网格没有重建"
     count += 1
+    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=12, body_rows=2) == {'FINISHED'}
+    skirt = bpy.context.view_layer.objects.active
+    assert skirt.meshgen_skirt.is_generated and skirt.meshgen_skirt.seam_follow_body is True, \
+        "已安装的裙子生成器没有“缝线处跟随裙身”"
+    count += 1
     mesh_generator.unregister()
 
     assert listing(package_dir) == before, "验证过程中已安装目录里多了或少了文件"
