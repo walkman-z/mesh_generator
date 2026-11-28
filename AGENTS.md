@@ -54,6 +54,12 @@ export BLENDER_USER_SCRIPTS="D:/DEEPSEEK/网格生成器/.blender_test/scripts" 
 
 ## 开发约定
 
-- 插件代码面向 Blender 5.2 的 `bpy` API；新增生成器应做成独立、可注册的算子（`bpy.types.Operator` + 面板属性），参数通过 UI 面板暴露。
-- 新代码优先按 Blender 4.2+ 的 extension 结构组织（`blender_manifest.toml` / `bl_ext`），保留对传统 `bl_info` addon 布局的兼容意识。
+- 插件代码面向 Blender 5.2 的 `bpy` API。新增生成器按现有的三层做：
+  - 纯数学层 `*_math.py`：不依赖 bpy；除了生成网格，还要提供“顶点数估算”，实时重建靠它拦住过高的细分；
+  - 生成器模块 `*_generator.py`：添加算子（添加菜单、F9 面板）和存在物体上的参数组（N 面板实时调整）。两者的属性只定义一次（`xxx_props()`），不能各写一套；
+  - 预设 `*_presets.py`。
+  最后把生成器模块登记进 `panels.py` 的 `_MODULES`，N 面板就自动支持它。公共机制在 `live.py`。
+- Blender 5.2 的属性组（PropertyGroup）不出现在物体的自定义属性里，`keys()` / `get()` / `in` 都查不到，`del` 也删不掉；判断“是不是本插件生成的”只能靠参数组里的标记，清除用 `property_unset()`。属性名不能以下划线开头；属性组自带 `name` 属性，不要当成参数。
+- 面板只能在 Blender 窗口里看，无头模式画不出来。改了面板代码，至少要让 `tests/panel_check.py` 覆盖到新分支，并在交付时说明排版没人看过。
+- 新代码优先按 Blender 4.2+ 的 extension 结构组织（`blender_manifest.toml` / `bl_ext`），保留对传统 `bl_info` addon 布局的兼容意识。目前插件仍是传统 `bl_info` 形态。
 - 代码注释和文档用中文或英文均可，但不要混排同一句。

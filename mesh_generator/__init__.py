@@ -5,15 +5,17 @@
   * 海螺/贝壳（对数螺线 + 生成曲线扫掠）
   * 褶边裙子（固定段数裙身 + 逐级细分、周期偏移的褶边）
 
-菜单入口：View3D > Add > Mesh
+入口：
+  * 添加菜单：View3D > Add > Mesh，每次新建一个物体，F9 面板可调参数；
+  * N 面板：3D 视图侧栏 > 网格生成器，新建，或对选中的物体实时调参。
 """
 
 bl_info = {
     "name": "网格生成器 (Mesh Generator)",
     "author": "ADMIN",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (5, 2, 0),
-    "location": "View3D > Add > Mesh",
+    "location": "View3D > Add > Mesh；N 面板 > 网格生成器",
     "description": "参数化生成规律性物品网格：海螺/贝壳、褶边裙子",
     "category": "Add Mesh",
 }
@@ -22,16 +24,19 @@ import bpy
 
 from . import shell_generator
 from . import skirt_generator
+from . import panels
 from . import ui
 
 
 def register():
     shell_generator.register()
     skirt_generator.register()
+    panels.register()
     ui.register()
 
 
 def unregister():
     ui.unregister()
+    panels.unregister()
     skirt_generator.unregister()
     shell_generator.unregister()

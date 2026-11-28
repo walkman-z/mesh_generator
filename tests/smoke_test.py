@@ -14,7 +14,7 @@ sys.path.insert(0, WS)
 import bpy  # noqa: E402
 
 import mesh_generator  # noqa: E402
-from mesh_generator import presets, shell_math  # noqa: E402
+from mesh_generator import presets, shell_generator, shell_math  # noqa: E402
 from mesh_generator.shell_math import ShellParams, TIP_TURNS  # noqa: E402
 
 DEFAULTS = dict(
@@ -61,6 +61,13 @@ def run_variant(kw, label):
         f"[{label}] 顶点数 {len(mesh.vertices)} != 期望 {ev}"
     assert len(mesh.polygons) == ef, \
         f"[{label}] 面数 {len(mesh.polygons)} != 期望 {ef}"
+
+    # 实时重建靠顶点数估算来拦住过高的细分，估算必须与实际生成一致
+    params = ShellParams()
+    for name, value in full.items():
+        setattr(params, name, value)
+    assert shell_generator.count_vertices(params) == ev, \
+        f"[{label}] 顶点数估算 {shell_generator.count_vertices(params)} != 实际 {ev}"
 
     for v in mesh.vertices:
         c = v.co

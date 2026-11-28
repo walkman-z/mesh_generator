@@ -74,6 +74,13 @@ def check_build(label, **kw):
         setattr(p, k, v)
     verts, faces, info = build_skirt(p)
 
+    # 实时重建靠顶点数估算来拦住过高的细分，估算必须与实际生成一致；
+    # 状态栏提示里的周期数也要与实际用到的一致
+    assert ruffle_math.count_vertices(p) == len(verts), \
+        f"[{label}] 顶点数估算 {ruffle_math.count_vertices(p)} != 实际 {len(verts)}"
+    assert ruffle_math.wave_info(p) == {'waves_big': info['waves_big'], 'waves_small': info['waves_small']}, \
+        f"[{label}] 周期数估算 {ruffle_math.wave_info(p)} != 实际 {info}"
+
     ev, ef, eb, body_verts, n0 = expected_counts(p)
     assert len(verts) == ev, f"[{label}] 顶点数 {len(verts)} != 期望 {ev}"
     assert len(faces) == ef, f"[{label}] 面数 {len(faces)} != 期望 {ef}"

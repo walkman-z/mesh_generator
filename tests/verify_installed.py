@@ -1,4 +1,4 @@
-"""从本机 Blender 的 addons 目录导入“已安装的那份”插件，并把两个算子和全部预设跑一遍。
+"""从本机 Blender 的 addons 目录导入“已安装的那份”插件，把两个算子、全部预设和实时调参跑一遍。
 
 用法（Git Bash，仓库根目录）。必须是隔离环境，并且禁止写字节码，
 否则会读写用户的真实配置、或往用户目录里写 __pycache__：
@@ -59,13 +59,22 @@ def main():
     for meta in skirt_presets.PRESETS.values():
         assert bpy.ops.meshgen.add_ruffle_skirt(**meta['params']) == {'FINISHED'}
         count += 1
+
+    # 实时调参：参数存在物体上，一改动就重建网格；N 面板已注册
+    assert bpy.types.VIEW3D_PT_mesh_generator.is_registered, "已安装的版本没有 N 面板"
+    assert bpy.ops.meshgen.add_shell(segments_per_turn=12, ring_segments=8) == {'FINISHED'}
+    obj = bpy.context.view_layer.objects.active
+    before_live = len(obj.data.vertices)
+    obj.meshgen_shell.n_turns = 9.0
+    assert obj.meshgen_shell.is_generated, "新建的物体没有存下参数"
+    assert len(obj.data.vertices) > before_live, "改了参数之后网格没有重建"
+    count += 1
     mesh_generator.unregister()
 
     assert listing(package_dir) == before, "验证过程中已安装目录里多了或少了文件"
-    meshes = [o for o in bpy.data.objects if o.type == 'MESH' and o.name != 'Cube']
     print(f"INSTALLED_OK {package_dir}")
     print(f"  Blender {bpy.app.version_string}，{len(before)} 个文件，{count} 次生成全部成功，"
-          f"目录内容未变")
+          f"实时调参可用，目录内容未变")
 
 
 try:

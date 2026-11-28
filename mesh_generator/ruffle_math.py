@@ -241,6 +241,36 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, rng, in
         prev_base, prev_n, v_prev = base, n, v
 
 
+def _ring_count(p):
+    """裙身每圈顶点数（全四边过渡带要求偶数）。"""
+    n0 = max(8, int(p.base_segments))
+    if p.transition == TRANSITION_QUAD and n0 % 2:
+        n0 += 1
+    return n0
+
+
+def count_vertices(p):
+    """build_skirt 会生成的顶点数，用来在实时重建开始前拦住过高的细分。"""
+    n0 = _ring_count(p)
+    body = 1 + (1 if p.waistband_height > 0.0 else 0) + max(1, int(p.body_rows))
+    levels = max(1, int(p.levels))
+    per_level = max(1, int(p.rows_per_level))
+    frill = sum(n0 << ((k - 1) // per_level + 1) for k in range(1, levels * per_level + 1))
+    total = body * n0 + frill
+    if int(p.tiers) >= 2:
+        total += n0 + frill
+    return total
+
+
+def wave_info(p):
+    """第一层褶边实际使用的周期数（吸附到约数之后），不生成网格。"""
+    n_ref = 2 * _ring_count(p)
+    big = _Wave(p.waves_big, p.phase_big, n_ref, 0.0, random.Random(0))
+    small = (_Wave(p.waves_small, p.phase_small, n_ref, 0.0, random.Random(0))
+             if int(p.waves_small) > 0 else None)
+    return {'waves_big': big.count, 'waves_small': small.count if small else 0}
+
+
 def build_skirt(p):
     """生成褶边裙子，返回 (verts, faces, info)。
 
@@ -248,9 +278,7 @@ def build_skirt(p):
     第二层褶边是挂在同一缝线内侧的独立曲面。
     """
     rng = random.Random(int(p.seed))
-    n0 = max(8, int(p.base_segments))
-    if p.transition == TRANSITION_QUAD and n0 % 2:
-        n0 += 1
+    n0 = _ring_count(p)
     rows_body = max(1, int(p.body_rows))
 
     verts, faces = [], []
