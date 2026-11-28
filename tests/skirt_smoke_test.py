@@ -263,8 +263,7 @@ def check_small_wave():
     # 大波只沿法向偏移，坡向分量为 0
     p, with_big = build_with(amp_big=0.3, amp_small=0.0)
     _, calm = build_with(amp_big=0.0, amp_small=0.0)
-    big = _Wave(p.waves_big, p.phase_big, 2 * ruffle_math._ring_count(p), 0.0, None)
-    assert big.gain(ruffle_math._ring_count(p) * 2) == 1.0
+    big = _Wave(p.waves_big, p.phase_big, 0.0, None)
     rows, _hem_z = frill_rows(p)
     beta0, beta1 = ruffle_math.seam_angle(p), math.radians(p.flare_edge)
     for base, n, _level, v in rows:
@@ -279,10 +278,63 @@ def check_small_wave():
     print("  小波只在第二次细分之后、沿坡向；大波沿法向 OK")
 
 
+def zero_crossings(values, eps=1e-9):
+    """一圈数值里符号变化的次数（首尾相接）。近似为 0 的采样点跳过。"""
+    signs = [1 if v > eps else -1 for v in values if abs(v) > eps]
+    return sum(1 for a, b in zip(signs, signs[1:] + signs[:1]) if a != b)
+
+
+def check_wave_counts():
+    """周期数取任意整数都有效，只有上限；上限是所在循环边点数的一半，随基础段数变。"""
+    assert ruffle_math.wave_limits(48, TRANSITION_TRI) == (48, 96)
+    assert ruffle_math.wave_limits(25, TRANSITION_TRI) == (25, 50)
+    assert ruffle_math.wave_limits(25, TRANSITION_QUAD) == (26, 52), "全四边过渡带会把奇数段数补成偶数"
+    assert ruffle_math.wave_limits(3, TRANSITION_TRI) == (8, 16), "基础段数不足 8 时按 8 计"
+
+    p = RuffleParams()
+    p.base_segments, p.waves_big, p.waves_small = 12, 999, 999
+    assert ruffle_math.effective_waves(p) == (12, 24) and (p.waves_big, p.waves_small) == (999, 999), \
+        "effective_waves 应当只看不改"
+    assert ruffle_math.clamp_waves(p) is True and (p.waves_big, p.waves_small) == (12, 24)
+    assert ruffle_math.clamp_waves(p) is False, "已在范围内时不应再改动"
+    p.waves_big, p.waves_small = 7, 0
+    assert ruffle_math.clamp_waves(p) is False and (p.waves_big, p.waves_small) == (7, 0)
+    p.waves_big = 0
+    assert ruffle_math.clamp_waves(p) is True and p.waves_big == 1, "大周期数至少为 1"
+
+    # 不是约数的周期数也要正好生成那么多圈波：在自由边上一圈数位移的过零次数，应是周期数的两倍
+    for base, big_n, small_n in ((24, 23, 47), (24, 7, 13), (12, 12, 24), (30, 29, 0)):
+        p, with_big = build_with(base_segments=base, waves_big=big_n, amp_big=0.3, amp_small=0.0)
+        _, calm = build_with(base_segments=base, amp_big=0.0, amp_small=0.0)
+        index, n, _level, v = frill_rows(p)[0][-1]
+        beta = ruffle_math.seam_angle(p) + (math.radians(p.flare_edge) - ruffle_math.seam_angle(p)) * v
+        cb, sb = math.cos(beta), math.sin(beta)
+        normal = []
+        for j in range(n):
+            d_h, d_o = meridian(with_big[index + j], j, n)
+            e_h, e_o = meridian(calm[index + j], j, n)
+            normal.append(cb * (d_o - e_o) - sb * (d_h - e_h))
+        assert zero_crossings(normal) == 2 * big_n, \
+            f"大周期 {big_n}（基础段数 {base}）在自由边上实际的波数不对: {zero_crossings(normal) / 2}"
+        if not small_n:
+            continue
+        q, with_small = build_with(base_segments=base, waves_big=big_n, amp_big=0.3,
+                                   waves_small=small_n, amp_small=0.2)
+        slope = []
+        for j in range(n):
+            d_h, d_o = meridian(with_small[index + j], j, n)
+            e_h, e_o = meridian(with_big[index + j], j, n)
+            slope.append(cb * (d_h - e_h) + sb * (d_o - e_o))
+        assert zero_crossings(slope) == 2 * small_n, \
+            f"小周期 {small_n}（基础段数 {base}）在自由边上实际的波数不对: {zero_crossings(slope) / 2}"
+    print("  周期数：任意整数都有效，上限随基础段数变 OK")
+
+
 def main():
     print("== 数学层 ==")
     check_seam_follows_body()
     check_small_wave()
+    check_wave_counts()
     check_build("default")
     check_build("quad-transition", transition=TRANSITION_QUAD)
     check_build("two-tiers", tiers=2)
@@ -293,21 +345,10 @@ def main():
     check_build("jitter", jitter=0.5, seed=7)
     check_build("no-small-wave", waves_small=0)
     check_build("odd-segments-quad", base_segments=25, transition=TRANSITION_QUAD)
-    v, f, info = check_build("snap-waves", base_segments=12, waves_big=5, waves_small=0)
-    assert info['waves_big'] == 4, f"周期数未吸附到约数: {info['waves_big']}"
-
-    print("== 周期采样 ==")
-    w = _Wave(48, 0.0, 96, 0.0, None)
-    nyq = [w.value(j / 96) for j in range(4)]
-    assert all(abs(a - b) < 1e-9 for a, b in zip(nyq, [1, -1, 1, -1])), f"隔点交错采样异常: {nyq}"
-    fine = [w.value(j / 192) for j in range(4)]
-    assert all(abs(a - b) < 1e-9 for a, b in zip(fine, [1, 0, -1, 0])), f"细分后采样异常: {fine}"
-    # 96 个顶点采 48 个波 = 隔点交错，刚好是下限；48 个顶点每波只有 1 点，采不出来
-    assert w.gain(96) == 1.0 and w.gain(192) == 1.0, "能采样的环增益应为 1"
-    assert w.gain(48) == 0.0, "每波不足 2 个顶点时增益应为 0"
-    w2 = _Wave(40, 0.0, 96, 0.0, None)   # 40 吸附到 32
-    assert w2.count == 32, f"40 应吸附为 32，得到 {w2.count}"
-    print("  采样与吸附 OK")
+    v, f, info = check_build("any-count", base_segments=12, waves_big=5, waves_small=7)
+    assert (info['waves_big'], info['waves_small']) == (5, 7), f"不是约数的周期数没有生效: {info}"
+    v, f, info = check_build("over-limit", base_segments=12, waves_big=30, waves_small=50)
+    assert (info['waves_big'], info['waves_small']) == (12, 24), f"超过上限的周期数应按上限计: {info}"
 
     print("== 算子 ==")
     mesh_generator.register()

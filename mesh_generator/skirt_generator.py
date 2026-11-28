@@ -28,8 +28,14 @@ PRESET_KEEP = ("waist_radius", "hem_radius", "skirt_length", "waistband_height",
 
 
 def skirt_props(update=None):
-    """属性的唯一定义。update 是参数组的改动回调，算子不需要。"""
+    """属性的唯一定义。update 是参数组的改动回调，算子不需要。
+
+    周期数，以及决定周期数上限的基础段数和过渡带，用带“先限制周期数”的回调
+    （_limit_then_rebuild）：在面板上调整这几项时，周期数始终停在有效范围内，
+    每次加一都有作用，直到上限。
+    """
     options = {} if update is None else {"update": update}
+    limited = {} if update is None else {"update": _limit_then_rebuild}
     return {
         # --- 裙身 ---
         'waist_radius': FloatProperty(
@@ -49,7 +55,8 @@ def skirt_props(update=None):
             name="裙身行数", default=_D.body_rows, min=1, soft_max=40, **options),
         'base_segments': IntProperty(
             name="基础段数", default=_D.base_segments, min=8, max=1024,
-            description="裙身每圈顶点数；褶边从它的 2 倍起逐级翻倍", **options),
+            description="裙身每圈顶点数；褶边从它的 2 倍起逐级翻倍，它也决定周期数的上限",
+            **limited),
 
         # --- 褶边 ---
         'levels': IntProperty(
@@ -79,12 +86,13 @@ def skirt_props(update=None):
                 (TRANSITION_TRI, "三角 + 四边", "每个粗环顶点下方一个三角和一个四边"),
                 (TRANSITION_QUAD, "全四边", "全部为四边形；基础段数须为偶数"),
             ],
-            default=_D.transition, **options),
+            default=_D.transition, **limited),
 
         # --- 波浪 ---
         'waves_big': IntProperty(
-            name="大周期数", default=_D.waves_big, min=1, max=512,
-            description="大波一圈的数量，会吸附到基础段数 2 倍的约数上", **options),
+            name="大周期数", default=_D.waves_big, min=1,
+            description="大波一圈的数量，任何整数都有效，最多到基础段数（所在循环边点数的一半）",
+            **limited),
         'amp_big': FloatProperty(
             name="大波幅度", default=_D.amp_big, min=0.0, soft_max=1.0,
             description="大波在自由边处的幅度", **options),
@@ -94,9 +102,9 @@ def skirt_props(update=None):
             name="大波增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
             description="幅度从缝线到自由边的增长曲线，越大越集中在自由边", **options),
         'waves_small': IntProperty(
-            name="小周期数", default=_D.waves_small, min=0, max=2048,
-            description="细褶一圈的数量，0 表示不加小周期。小波只出现在第二次细分之后的环上",
-            **options),
+            name="小周期数", default=_D.waves_small, min=0,
+            description="细褶一圈的数量，0 表示不加；任何整数都有效，最多到基础段数的 2 倍。"
+                        "小波只出现在第二次细分之后的环上", **limited),
         'amp_small': FloatProperty(
             name="小波幅度", default=_D.amp_small, min=0.0, soft_max=1.0,
             description="小波在自由边处的幅度；方向与大波垂直，在褶边面内沿坡向", **options),
@@ -139,6 +147,13 @@ def _changed(self, context):
     regenerate(self.id_data)
 
 
+def _limit_then_rebuild(self, context):
+    """周期数，或决定周期数上限的基础段数 / 过渡带变了：先把周期数限制到有效范围内，再重建。"""
+    with live.suspended():       # 限制周期数时触发的嵌套回调不再各自重建，最后只重建一次
+        ruffle_math.clamp_waves(self)
+    regenerate(self.id_data)
+
+
 class SkirtSettings(PropertyGroup):
     """存在物体上的裙子参数。"""
 
@@ -161,6 +176,8 @@ class MESHGEN_OT_add_ruffle_skirt(Operator):
 
         # 参数先存到物体上，再按存下来的参数重建：F9 面板与 N 面板走的是同一条路
         settings = live.attach(obj, SETTINGS, self)
+        with live.suspended():
+            limited = ruffle_math.clamp_waves(settings)     # 周期数超过上限的按上限计
         if not regenerate(obj):
             error = settings.rebuild_error or "未知原因"
             bpy.data.objects.remove(obj, do_unlink=True)
@@ -175,6 +192,9 @@ class MESHGEN_OT_add_ruffle_skirt(Operator):
             o.select_set(False)
         obj.select_set(True)
         context.view_layer.objects.active = obj
+
+        if limited:
+            self.report({'WARNING'}, "周期数超过了上限，已按上限计（上限是所在循环边点数的一半）")
 
         info = _info_of(obj)
         if not info['waves_small']:
@@ -222,8 +242,11 @@ def draw_presets(layout):
 def apply_preset(obj, key):
     """把预设套到一个已生成的物体上：写参数，重建一次。"""
     settings = getattr(obj, SETTINGS)
-    live.store(settings, live.preset_values(settings, skirt_presets.PRESETS[key]['params'],
-                                            PRESET_KEEP))
+    with live.suspended():
+        live.store(settings, live.preset_values(settings, skirt_presets.PRESETS[key]['params'],
+                                                PRESET_KEEP))
+        # 预设里的周期数可能超过当前基础段数允许的上限
+        ruffle_math.clamp_waves(settings)
     regenerate(obj)
 
 
@@ -272,6 +295,9 @@ def draw_params(layout, s):
         layout.prop(s, "phase_small")
         if s.levels < 2:
             layout.label(text="小波只出现在第二次细分之后，请把细分级数调到 2 以上", icon='INFO')
+    big_max, small_max = ruffle_math.wave_limits(s.base_segments, s.transition)
+    layout.label(text="上限：大周期 {}，小周期 {}（所在循环边点数的一半）".format(big_max, small_max),
+                 icon='INFO')
     row = layout.row(align=True)
     row.prop(s, "jitter")
     if s.jitter > 0.0:

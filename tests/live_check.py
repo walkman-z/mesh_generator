@@ -155,8 +155,9 @@ def change(obj, gen, name, value):
     """改一个参数：应恰好重建一次，值存下来，网格跟着变。"""
     with Counter() as counter:
         setattr(settings_of(obj, gen), name, value)
-    assert counter.n == 1 and counter.done == 1, \
-        f"[{gen.label}] 改 {name}：回调触发 {counter.n} 次、完成重建 {counter.done} 次，都应为 1 次"
+    # 只要求恰好完成一次重建：周期数或它的上限变了时，回调里还会再改一次周期数，
+    # 那次改动照样会触发回调，但不会再各自重建
+    assert counter.done == 1, f"[{gen.label}] 改 {name} 完成了 {counter.done} 次重建，应为 1 次"
     assert close(getattr(settings_of(obj, gen), name), value), f"[{gen.label}] {name} 没有存下来"
     assert_mesh(obj, gen)
     error = settings_of(obj, gen).rebuild_error
@@ -164,12 +165,65 @@ def change(obj, gen, name, value):
 
 
 def expected_after_preset(settings, preset_params, kept):
-    """套用预设后每个参数应有的值：默认值为底，保持项取套用前的值，再写入预设列出的项。"""
+    """套用预设后每个参数应有的值：默认值为底，保持项取套用前的值，再写入预设列出的项。
+
+    周期数还要受当前基础段数允许的上限约束：参数组里存的必须已经压到上限
+    （面板显示的就是存的值，不能显示一个超限的数、实际生效的却是另一个）。
+    """
     properties = settings.bl_rna.properties
     want = {name: kept[name] if name in kept else properties[name].default
             for name in live.names(settings)}
     want.update(preset_params)
+    if "waves_big" in want:
+        big_max, small_max = ruffle_math.wave_limits(settings.base_segments, settings.transition)
+        want["waves_big"] = min(want["waves_big"], big_max)
+        want["waves_small"] = min(want["waves_small"], small_max)
     return want
+
+
+def check_wave_limits():
+    """周期数取任意整数都有效，只有上限。超过上限会被压回上限；上限随基础段数、过渡带变。"""
+    print("== 周期数的上限 ==")
+    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=24, body_rows=2) == {'FINISHED'}
+    obj = active()
+    s = settings_of(obj, SKIRT)
+    change(obj, SKIRT, "waves_big", 23)            # 23 不是 48 的约数，以前会被吸到别的数上
+    for name, value, cap in (("waves_big", 25, 24), ("waves_big", 999, 24),
+                             ("waves_small", 49, 48), ("waves_small", 999, 48)):
+        setattr(s, name, value)                     # 超过上限：压回上限
+        assert getattr(s, name) == cap, f"{name} 设为 {value} 后应为 {cap}，实际是 {getattr(s, name)}"
+        assert_mesh(obj, SKIRT)
+    change(obj, SKIRT, "base_segments", 16)         # 基础段数变小：上限跟着变小，已存的周期数被压下来
+    assert (s.waves_big, s.waves_small) == (16, 32), \
+        f"基础段数改成 16 后周期数应压到 16 / 32，实际是 {s.waves_big} / {s.waves_small}"
+    change(obj, SKIRT, "base_segments", 40)         # 上限变大：已有的值不跟着变
+    assert (s.waves_big, s.waves_small) == (16, 32)
+    change(obj, SKIRT, "transition", 'QUAD')
+    change(obj, SKIRT, "base_segments", 17)         # 全四边：17 被补成 18，上限是 18 / 36
+    assert ruffle_math.wave_limits(s.base_segments, s.transition) == (18, 36)
+    change(obj, SKIRT, "waves_big", 18)
+    change(obj, SKIRT, "transition", 'TRI')         # 改回三角过渡带：17 个顶点，18 超限，压到 17
+    assert (s.waves_big, s.waves_small) == (17, 32), \
+        f"过渡带改回后大周期应压到 17，实际是 {s.waves_big} / {s.waves_small}"
+    assert_mesh(obj, SKIRT)
+    change(obj, SKIRT, "base_segments", 12)         # 上限变成 12 / 24
+    assert bpy.ops.meshgen.apply_preset(kind='SKIRT', preset='FINE') == {'FINISHED'}   # 预设里是大周期 16
+    assert (s.waves_big, s.waves_small) == (12, 24), \
+        f"预设里的周期数超过上限时应按上限计，实际是 {s.waves_big} / {s.waves_small}"
+    assert_mesh(obj, SKIRT)
+    # 用超限的周期数新建：按上限计。面板上的调整不会给出超限值，但 F9 重做、
+    # 脚本调用或读旧文件都可能带来超限值，新建不能因此失败。
+    # 主防线是参数组属性的回调（写入超限值的那一刻就被压回），execute 里的
+    # clamp_waves 只是保底；断言落在“参数组里存的必须是压过的值”。
+    objects = set(bpy.data.objects)
+    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=24, body_rows=2,
+                                           waves_big=30, waves_small=60) == {'FINISHED'}
+    s = settings_of(active(), SKIRT)
+    assert (s.waves_big, s.waves_small) == (24, 48), \
+        f"新建时超限的周期数应压到上限 24 / 48，参数组里存的是 {s.waves_big} / {s.waves_small}"
+    assert_mesh(active(), SKIRT)
+    assert len(bpy.data.objects) == len(objects) + 1, "新建应恰好添加一个物体"
+    print("  任意整数都有效；超过上限压回上限；上限随基础段数、过渡带变；预设里的周期数超限时同样处理")
 
 
 def run(gen):
@@ -400,6 +454,7 @@ def main():
     skirt = run(SKIRT)
     names = [(SHELL, shell.name), (SKIRT, skirt.name)]
 
+    check_wave_limits()
     check_wrong_targets(shell)
     check_undo(SHELL, names[0][1])
     check_save_reload(names)

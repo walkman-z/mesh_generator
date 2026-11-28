@@ -15,8 +15,11 @@
 缝线处的外张角默认继承裙身：取裙身在裙摆处的张角（body_end_angle），
 褶边与裙身在缝线处就是相切的。
 
-某一周期能否落在某一环上还取决于采样：环顶点数 n 必须是周期数 N 的
-整数倍且 n/N ≥ 2（2 即隔点交错的极限）。
+周期数取任意整数都有效，只有上限：环是闭合的，整数个周期自然首尾相接；
+但每个周期至少要有 2 个顶点才采得下来，否则采出来会变成另一个更低频的波。
+大波从第一级环（n0·2 个顶点）开始，上限是 n0；小波从第二级环（n0·4 个顶点）
+开始，上限是 2·n0。超出上限的按上限计（effective_waves），界面上的调整也会被
+限制在这个范围内（clamp_waves）。
 """
 
 import math
@@ -107,33 +110,18 @@ def _cross(a, b):
             a[0] * b[1] - a[1] * b[0])
 
 
-def nearest_divisor(n, value):
-    """n 的约数中最接近 value 的一个；并列时取较小者（每周期采样更多）。"""
-    best_key, best = None, 1
-    for d in range(1, n + 1):
-        if n % d == 0:
-            key = (abs(d - value), d)
-            if best_key is None or key < best_key:
-                best_key, best = key, d
-    return best
-
-
 class _Wave:
     """一个周期分量 g(u) = w(u)·cos(2π·N·u + φ)。
 
-    用 cos 且相位为 0 时波峰落在 u = 0 上，这样隔点交错的环（n = 2N）
-    采到的是 +1/-1 交替，细分后的环采到的是完整的余弦。
+    count 是调用方已经限制在有效范围内的周期数（见 effective_waves）。
+    用 cos 且相位为 0 时波峰落在 u = 0 上。
     """
 
-    def __init__(self, count, phase_deg, n_ref, jitter, rng):
-        self.count = nearest_divisor(n_ref, max(1, int(count)))
+    def __init__(self, count, phase_deg, jitter, rng):
+        self.count = max(1, int(count))
         self.shift = radians(phase_deg) / (2.0 * pi)  # 以周期为单位
         self.weights = ([1.0 + jitter * rng.uniform(-1.0, 1.0) for _ in range(self.count)]
                         if jitter > 0.0 else None)
-
-    def gain(self, n):
-        """环顶点数 n 能否采样下该周期：能则为 1，否则为 0。"""
-        return 1.0 if (n % self.count == 0 and n // self.count >= 2) else 0.0
 
     def value(self, u):
         x = (self.count * u + self.shift) % self.count
@@ -213,10 +201,11 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, beta_se
     per_level = max(1, int(p.rows_per_level))
     total = levels * per_level
 
-    n_ref = 2 * n0
-    big = _Wave(p.waves_big, p.phase_big + phase_shift, n_ref, p.jitter, rng)
-    small = (_Wave(p.waves_small, p.phase_small + phase_shift, n_ref, p.jitter, rng)
-             if int(p.waves_small) > 0 else None)
+    # 周期数只在上限处受限：大波落在第一级环（n0·2 个顶点）上，小波落在第二级环（n0·4 个）上
+    big = _Wave(max(1, _limited(p.waves_big, n0)), p.phase_big + phase_shift, p.jitter, rng)
+    small_count = _limited(p.waves_small, 2 * n0)
+    small = (_Wave(small_count, p.phase_small + phase_shift, p.jitter, rng)
+             if small_count > 0 else None)
     if info is not None:
         info['waves_big'] = big.count
         info['waves_small'] = small.count if small else 0
@@ -243,8 +232,8 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, beta_se
         cb = cos(beta0 + (beta1 - beta0) * v)
         sb = sin(beta0 + (beta1 - beta0) * v)
 
-        a_big = p.amp_big * (v ** p.big_power) * big.gain(n)
-        a_small = (p.amp_small * ((v - v_small) / (1.0 - v_small)) * small.gain(n)
+        a_big = p.amp_big * (v ** p.big_power)
+        a_small = (p.amp_small * ((v - v_small) / (1.0 - v_small))
                    if small and level >= 2 else 0.0)
 
         base = len(verts)
@@ -267,12 +256,53 @@ def _add_frill(verts, faces, p, loop, seam_base, n0, width, phase_shift, beta_se
         prev_base, prev_n, v_prev = base, n, v
 
 
-def _ring_count(p):
+def _base_ring_count(base_segments, transition):
     """裙身每圈顶点数（全四边过渡带要求偶数）。"""
-    n0 = max(8, int(p.base_segments))
-    if p.transition == TRANSITION_QUAD and n0 % 2:
+    n0 = max(8, int(base_segments))
+    if transition == TRANSITION_QUAD and n0 % 2:
         n0 += 1
     return n0
+
+
+def _ring_count(p):
+    return _base_ring_count(p.base_segments, p.transition)
+
+
+def wave_limits(base_segments, transition):
+    """（大周期数的上限，小周期数的上限）。
+
+    周期数取任意整数都有效，只有上限：每个周期至少要有 2 个顶点才采得下来，
+    所以上限是所在环顶点数的一半。大波从第一级环（n0·2 个顶点）开始，
+    小波从第二级环（n0·4 个顶点）开始。
+    """
+    n0 = _base_ring_count(base_segments, transition)
+    return n0, 2 * n0
+
+
+def _limited(count, cap):
+    return min(max(0, int(count)), cap)
+
+
+def effective_waves(p):
+    """实际使用的（大周期数，小周期数）：超出上限的按上限计。只看不改。"""
+    big_max, small_max = wave_limits(p.base_segments, p.transition)
+    return max(1, _limited(p.waves_big, big_max)), _limited(p.waves_small, small_max)
+
+
+def clamp_waves(target):
+    """把周期数限制到有效范围内并写回 target，返回是否有改动。
+
+    target 可以是参数对象、算子或物体上的参数组，只要有同名的属性。
+    """
+    big, small = effective_waves(target)
+    changed = False
+    if int(target.waves_big) != big:
+        target.waves_big = big
+        changed = True
+    if int(target.waves_small) != small:
+        target.waves_small = small
+        changed = True
+    return changed
 
 
 def count_vertices(p):
@@ -289,18 +319,15 @@ def count_vertices(p):
 
 
 def wave_info(p):
-    """第一层褶边实际使用的周期数（吸附到约数之后），不生成网格。
+    """第一层褶边实际使用的周期数等提示信息，不生成网格。
 
     small_on 表示小波是否真的会出现：它只落在第 2 级起的环上，
     细分级数为 1 时没有第 2 级，小波不会出现。
     """
-    n_ref = 2 * _ring_count(p)
-    big = _Wave(p.waves_big, p.phase_big, n_ref, 0.0, random.Random(0))
-    small = (_Wave(p.waves_small, p.phase_small, n_ref, 0.0, random.Random(0))
-             if int(p.waves_small) > 0 else None)
-    return {'waves_big': big.count,
-            'waves_small': small.count if small else 0,
-            'small_on': small is not None and max(1, int(p.levels)) >= 2,
+    big, small = effective_waves(p)
+    return {'waves_big': big,
+            'waves_small': small,
+            'small_on': small > 0 and max(1, int(p.levels)) >= 2,
             'seam_angle': math.degrees(seam_angle(p))}
 
 
