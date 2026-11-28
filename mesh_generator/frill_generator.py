@@ -68,8 +68,8 @@ def frill_props(update=None):
             description="幅度从缝线到自由边的增长曲线", **options),
         'peak_width': FloatProperty(
             name="波峰/波谷宽度", default=_D.peak_width, min=0.0, max=1.0,
-            description="0 是纯余弦；越大波峰与波谷的平顶越宽、两者之间的过渡越窄，"
-                        "两个方向的波形始终相同。幅度（波峰波谷的深度）不变", **options),
+            description="0 是纯余弦；越大波峰与波谷越宽、中间过渡越窄，"
+                        "顶部保持圆弧（不是平台），两个方向的波形始终相同", **options),
         'waves_small': IntProperty(
             name="小周期数", default=_D.waves_small, min=0,
             description="细褶一圈的数量，0 不加；最多到环点数的 2 倍；只出现在第二次细分之后",

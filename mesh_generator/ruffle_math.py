@@ -131,22 +131,25 @@ class _Wave:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
 
-    def shaped(self, u, strength, max_strength=7.0):
-        """对称整形：把余弦推向 ±1，波峰与波谷同时变成宽平顶、过渡段变窄。
+    def shaped(self, u, strength, max_shape=0.75):
+        """波形整形：波峰与波谷变宽且保持**圆润**，两者之间的过渡段变窄。
 
-            y = tanh(k·cos θ) / tanh(k),  k = strength · max_strength
+            y = sign(c) · |c|^α,   α = 1 − max_shape·strength   (0 < α ≤ 1)
 
-        strength = 0 是纯余弦；越大越接近方波。关键性质：
-        - **波峰与波谷波形完全相同**（关于 y=0 对称，y(−c) = −y(c)），
-          不会出现“一边宽一边尖”；
-        - 幅度仍是 ±1（tanh 归一化），波峰波谷的深度不变；
-        - 正负半周各占 50%，变宽的只是“平顶部分”，窄掉的是两者之间的过渡。
+        strength = 0 是纯余弦；越大 α 越小。
+        关键性质：
+        - **顶部仍是圆弧**（近抛物线，曲率非零），不是被压平成台面——
+          实心平顶看起来像方波/纸箱，不是布料；
+        - **波峰与波谷形状完全相同**（y(−c) = −y(c)），不会一边宽一边尖；
+        - α < 1 时过零点附近的导数趋于无穷：过渡段变陡变窄，
+          于是波峰波谷所占的环向比例变大（“比中间部分更宽”）。
         """
         if strength <= 1e-9:
             return self.value(u)
-        k = strength * max_strength
+        alpha = max(0.12, 1.0 - max_shape * strength)
         x = (self.count * u + self.shift) % self.count
-        v = math.tanh(k * cos(2.0 * pi * x)) / math.tanh(k)
+        c = cos(2.0 * pi * x)
+        v = math.copysign(abs(c) ** alpha, c) if abs(c) > 1e-12 else 0.0
         if self.weights is not None:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
