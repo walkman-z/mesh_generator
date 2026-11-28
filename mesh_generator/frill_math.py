@@ -2,7 +2,7 @@
 
 与 ruffle_math（整条裙子）共用波浪规则：大波与小波都沿褶边面法向，
 小波只落在第 2 级起的环上。褶边还有“波峰宽度”：对波形做相位整形，
-让外凸的波峰占更长的环向、折缝更窄更尖（peak_width）。
+让波峰与波谷同时变宽成平顶、两者之间的过渡段变窄（peak_width）。
 
 区别在于环从哪来：
 
@@ -45,9 +45,9 @@ class FrillParams:
         self.amp_big = 0.22          # 大波在自由边的幅度
         self.phase_big = 0.0
         self.big_power = 0.9
-        # 波峰宽度：0 = 正负对称的余弦（像一块被均匀掰弯的板）；越大波峰占的
-        # 环向越长、折缝越窄越尖，接近真实抽褶。0.65 是典型荷叶边。
-        self.peak_width = 0.65
+        # 波峰宽度：0 = 纯余弦；越大波峰与波谷的“平顶”越宽、中间过渡越窄，
+        # 两者形状始终对称。0.55 是典型荷叶边的圆肩波形。
+        self.peak_width = 0.55
         self.waves_small = 48        # 小周期：一圈的细褶数，0 表示不加
         self.amp_small = 0.04
         self.phase_small = 0.0
@@ -220,14 +220,12 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
             o = (h[1] * t[2] - h[2] * t[1],
                  h[2] * t[0] - h[0] * t[2],
                  h[0] * t[1] - h[1] * t[0])
-            # 波形经过相位整形：波峰宽、折缝窄。warp 把 0..1 的“波峰宽度”
-            # 映射到相位整形的强度（1.0 会让相位在波峰处完全停住，留余量避免退化成尖刺）。
-            warp = 0.85 * p.peak_width
-            d = a_big * big.warped(j / n, warp)
+            # 波形对称整形：波峰与波谷同时变宽成平顶、过渡变窄（两者形状相同）
+            d = a_big * big.shaped(j / n, p.peak_width)
             # 小波也沿法向：它反映的是布料沿环向被推挤出的细褶，起伏方向与大波相同
             # （沿坡向偏移只会让相邻顶点同向滑动，轮廓几乎不变，参数等于失效）。
             if small:
-                d += a_small * small.warped(j / n, warp)
+                d += a_small * small.shaped(j / n, p.peak_width)
             kh = q_h - sb * d
             ko = q_o + cb * d
             new_verts.append((s[0] + kh * h[0] + ko * o[0],

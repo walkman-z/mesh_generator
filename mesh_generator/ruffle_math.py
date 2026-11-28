@@ -131,19 +131,22 @@ class _Wave:
             v *= self.weights[int(x + 0.75) % self.count]
         return v
 
-    def warped(self, u, warp):
-        """相位整形后的波形值：y = cos(θ − warp·sin θ)，幅度仍是 ±1。
+    def shaped(self, u, strength, max_strength=7.0):
+        """对称整形：把余弦推向 ±1，波峰与波谷同时变成宽平顶、过渡段变窄。
 
-        warp = 0 就是纯余弦（正负半周各占一半）。warp 越大，波峰附近的相位
-        推进越慢、折缝附近越快——于是**波峰占的环向更长、折缝更窄更尖**，
-        但波峰波谷的幅度都不变（不是把波形整体压平或平移）。
-        这就是“抽褶”的形态：宽而圆的外凸，夹着窄而深的折缝。
+            y = tanh(k·cos θ) / tanh(k),  k = strength · max_strength
+
+        strength = 0 是纯余弦；越大越接近方波。关键性质：
+        - **波峰与波谷波形完全相同**（关于 y=0 对称，y(−c) = −y(c)），
+          不会出现“一边宽一边尖”；
+        - 幅度仍是 ±1（tanh 归一化），波峰波谷的深度不变；
+        - 正负半周各占 50%，变宽的只是“平顶部分”，窄掉的是两者之间的过渡。
         """
-        if warp <= 1e-9:
+        if strength <= 1e-9:
             return self.value(u)
+        k = strength * max_strength
         x = (self.count * u + self.shift) % self.count
-        theta = 2.0 * pi * x
-        v = cos(theta - warp * sin(theta))
+        v = math.tanh(k * cos(2.0 * pi * x)) / math.tanh(k)
         if self.weights is not None:
             v *= self.weights[int(x + 0.75) % self.count]
         return v

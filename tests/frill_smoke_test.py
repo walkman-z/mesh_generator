@@ -60,23 +60,30 @@ lens = [math.dist(pts2[j], pts2[(j+1)%n]) for j in range(n)]
 assert abs(min(lens) - max(lens)) > 0.01, "测试环应当不均匀"
 print("  不均匀环构造 OK，弧长参数化由 sample(u) 分担（采样密集时自然均匀）")
 
-print("== 波峰宽度（相位整形）==")
+print("== 波峰/波谷宽度（对称整形）==")
 from mesh_generator.ruffle_math import _Wave
 import random as _random
-def duty_and_range(warp):
+def sym_measure(strength):
     w = _Wave(8, 0.0, 0.0, _random.Random(0))
     n = 4000
-    vals = [w.warped(i / n, warp) for i in range(n)]
-    duty = sum(1 for v in vals if v > 0) / n          # 波峰侧占的环向比例
-    return duty, min(vals), max(vals), sum(1 for v in vals if v > 0.9) / n
-d0, lo0, hi0, peak0 = duty_and_range(0.0)
-# 8 个周期在 4000 个采样点上除不尽，留采样误差
-assert abs(d0 - 0.5) < 5e-3, f"warp=0 应是正负对称（50%），实际 {d0:.3f}"
-assert abs(lo0 + 1.0) < 0.02 and abs(hi0 - 1.0) < 0.02, "warp=0 应满幅 ±1"
-d5, lo5, hi5, peak5 = duty_and_range(0.55)
-assert d5 > d0 + 0.08, f"整形后波峰侧变宽不明显：{d0:.3f} -> {d5:.3f}"
-assert peak5 > peak0 * 1.5, f"波峰附近占比没变宽：{peak0:.3f} -> {peak5:.3f}"
-assert abs(lo5 + 1.0) < 0.02 and abs(hi5 - 1.0) < 0.02,     f"相位整形不该压平幅度（折缝要保持深度）：范围 {lo5:.2f}..{hi5:.2f}"
+    vals = [w.shaped(i / n, strength) for i in range(n)]
+    flat = sum(1 for v in vals if abs(v) >= 0.85) / n       # 平顶占比（峰+谷合计）
+    trans = sum(1 for v in vals if abs(v) < 0.35) / n       # 过渡段占比
+    pos = sum(1 for v in vals if v > 0) / n                 # 正半周占比（对称性）
+    peaks_flat = sum(1 for v in vals if v >= 0.85) / n
+    troughs_flat = sum(1 for v in vals if v <= -0.85) / n
+    return flat, trans, pos, peaks_flat, troughs_flat, min(vals), max(vals)
+f0, t0_, p0, pf0, tf0, lo0, hi0 = sym_measure(0.0)
+assert abs(p0 - 0.5) < 5e-3, f"strength=0 应是正负对称（50%），实际 {p0:.3f}"
+assert abs(lo0 + 1.0) < 0.02 and abs(hi0 - 1.0) < 0.02, "strength=0 应满幅 ±1"
+f6, t6, p6, pf6, tf6, lo6, hi6 = sym_measure(0.85)
+assert f6 > f0 + 0.25, f"平顶没有明显变宽：{f0:.3f} -> {f6:.3f}"
+assert t6 < t0_ * 0.5, f"过渡段没有明显收窄：{t0_:.3f} -> {t6:.3f}"
+# 波峰与波谷必须同时变宽、且宽度相当（“波形应当相同”）
+assert pf6 > pf0 * 1.5, f"波峰平顶没变宽：{pf0:.3f} -> {pf6:.3f}"
+assert tf6 > tf0 * 1.5, f"波谷平顶没变宽：{tf0:.3f} -> {tf6:.3f}"
+assert abs(pf6 - tf6) < 0.02, f"波峰与波谷形状不对称：峰 {pf6:.3f} vs 谷 {tf6:.3f}"
+assert abs(lo6 + 1.0) < 0.02 and abs(hi6 - 1.0) < 0.02,     f"整形不该改变幅度：范围 {lo6:.2f}..{hi6:.2f}"
 # 波峰宽度参数确实接到生成上：不同 peak_width 生成的几何不同
 p_a = frill_math.FrillParams(); p_a.peak_width = 0.0
 p_b = frill_math.FrillParams(); p_b.peak_width = 0.8
@@ -86,7 +93,7 @@ lp = frill_math.BoundaryLoop(pts, tg, dp)
 va, _ = frill_math.build_frill(lp, p_a, list(range(n)), n, _random.Random(0), {})
 vb, _ = frill_math.build_frill(lp, p_b, list(range(n)), n, _random.Random(0), {})
 assert any(abs(a[k] - b[k]) > 1e-3 for a, b in zip(va, vb) for k in range(3)),     "peak_width 改了但几何没变"
-print(f"  波峰侧占比 {d0*100:.1f}% -> {d5*100:.1f}%，波峰附近 {peak0*100:.1f}% -> {peak5*100:.1f}%，幅度仍 ±1 ✓")
+print(f"  平顶 {f0*100:.1f}% -> {f6*100:.1f}%，过渡 {t0_*100:.1f}% -> {t6*100:.1f}%，峰/谷平顶 {pf6*100:.1f}%/{tf6*100:.1f}% 对称，幅度仍 ±1 ✓")
 
 print("== 编辑模式生成 + 重挂零破坏 ==")
 mesh = bpy.data.meshes.new("base")

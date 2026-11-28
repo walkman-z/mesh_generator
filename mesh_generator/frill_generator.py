@@ -67,9 +67,9 @@ def frill_props(update=None):
             name="大波增长指数", default=_D.big_power, min=0.1, soft_max=4.0,
             description="幅度从缝线到自由边的增长曲线", **options),
         'peak_width': FloatProperty(
-            name="波峰宽度", default=_D.peak_width, min=0.0, max=1.0,
-            description="0 时波峰与折缝对称（波形是纯余弦）；越大波峰占的环向越长、"
-                        "折缝越窄越尖，接近真实抽褶。波峰波谷的幅度不变", **options),
+            name="波峰/波谷宽度", default=_D.peak_width, min=0.0, max=1.0,
+            description="0 是纯余弦；越大波峰与波谷的平顶越宽、两者之间的过渡越窄，"
+                        "两个方向的波形始终相同。幅度（波峰波谷的深度）不变", **options),
         'waves_small': IntProperty(
             name="小周期数", default=_D.waves_small, min=0,
             description="细褶一圈的数量，0 不加；最多到环点数的 2 倍；只出现在第二次细分之后",

@@ -8,13 +8,13 @@ PRESETS = {
         'label': "大波浪",
         'desc': "只有大周期的柔软波浪，外凸明显",
         'params': dict(waves_small=0, amp_big=0.28, waves_big=8, big_power=1.1,
-                       peak_width=0.55),
+                       peak_width=0.45),
     },
     'FINE': {
         'label': "密褶",
         'desc': "三级细分，细褶为主",
         'params': dict(levels=3, waves_big=16, amp_big=0.14, amp_small=0.08,
-                       peak_width=0.75),
+                       peak_width=0.65),
     },
     'GENTLE': {
         'label': "微浪",
