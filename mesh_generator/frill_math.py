@@ -34,7 +34,7 @@ class FrillParams:
 
     def __init__(self):
         self.ruffle_width = 0.55     # 褶边宽度
-        self.flare_edge = 60.0       # 自由边外张角（度）；缝线处固定沿原面方向
+        self.flare_edge = 90.0       # 自由边外张角（度）；缝线处固定沿原面方向（60 贴近下垂，120 外翻更强）
         self.levels = 2              # 细分级数
         self.rows_per_level = 3      # 每级行数
         self.row_bias = 1.2          # 行距偏向缝线
