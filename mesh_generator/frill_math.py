@@ -176,17 +176,25 @@ def _normalize(v):
     return (v[0] / length, v[1] / length, v[2] / length)
 
 
-def loop_frames(points, face_normals, smooth_passes=3, closed=True):
+def loop_frames(points, face_normals, smooth_passes=3, closed=True, face_centers=None):
     """从边界顶点位置与相邻面法向算出采样器需要的切向和生长方向。
 
     points：顶点坐标（有序）。face_normals：每个顶点相邻面的法向列表
-    （边界边只有一侧有面；多面共享顶点时全给出）。
+    （边界边只有一侧有面；内部边两侧都有面，法向同侧——流形网格里跨边的
+    相邻面绕向一致，法向不会互相抵消）。face_centers：与 face_normals 对齐的
+    面中心，用于判定“哪一侧是布外面”。
     closed=False 时按开链算：首尾不环接，端点用单侧差分求切向。
     返回 (tangents, drops)：
     - tangents[j]：沿正向的单位切向（相邻点方向，中心差分平滑）；
-    - drops[j]：生长方向 = 面法向与切向都垂直的那个方向（±T̂×N̂），
-      全环统一取向：按“离开质心”的判据选定整体正负，再沿环平滑去抖。
-      （不能逐点按 z 分量判向：法向在环上翻转时逐点选择会让方向抖动。）
+    - drops[j]：生长方向 = 面法向与切向都垂直的那个方向（±T̂×N̂）。
+
+    取向判据（drops 的整体正负）分两种情况，混用会出错：
+    - 闭合环：点在环上，“离开环质心”的方向与 T̂×N̂ 大致同向，按两者点积之和判。
+    - 开链：**质心落在链上**，点相对质心的向量沿链方向、与 T̂×N̂ 正交，
+      点积恒为 0，判据退化——方向会随点的顺序随机翻转（内部边尤其明显）。
+      改用“远离相邻面中心”判：从面中心指向边界点的分量，就是布外面的方向。
+      内部边的面中心分居两侧、会抵消，此时再按链首尾的字典序统一方向，
+      保证同一段边无论从哪头点起都得到同样的结果。
     """
     n = len(points)
     tangents, normals_avg = [], []
@@ -210,17 +218,36 @@ def loop_frames(points, face_normals, smooth_passes=3, closed=True):
     drops = []
     for j in range(n):
         t, nrm = tangents[j], normals_avg[j]
-        drops.append((t[1] * nrm[2] - t[2] * nrm[1],
-                      t[2] * nrm[0] - t[0] * nrm[2],
-                      t[0] * nrm[1] - t[1] * nrm[0]))
-    # 统一取向：褶边往“离开物体”的方向长。用质心判——每个顶点相对
-    # 质心的方向近似“从物体指向外”，与 D 的点积之和为正的那个整体取向胜出。
-    # （水平环、法向朝 Z 时 D 落在 XY 平面内，按 z 分量判会退化，质心判据仍然成立。）
-    centroid = [sum(p[k] for p in points) / n for k in range(3)]
-    outward = sum((points[j][k] - centroid[k]) * drops[j][k]
-                  for j in range(n) for k in range(3))
-    if outward < 0.0:
-        drops = [(-d[0], -d[1], -d[2]) for d in drops]
+        drops.append(_normalize((t[1] * nrm[2] - t[2] * nrm[1],
+                                 t[2] * nrm[0] - t[0] * nrm[2],
+                                 t[0] * nrm[1] - t[1] * nrm[0])))
+
+    if closed:
+        centroid = [sum(p[k] for p in points) / n for k in range(3)]
+        score = sum((points[j][k] - centroid[k]) * drops[j][k]
+                    for j in range(n) for k in range(3))
+        if score < 0.0:
+            drops = [(-d[0], -d[1], -d[2]) for d in drops]
+    else:
+        # 开链：质心判据退化，改看“远离相邻面中心”
+        score = 0.0
+        if face_centers is not None:
+            for j in range(n):
+                centers = face_centers[j]
+                if not centers:
+                    continue
+                cx = sum(c[0] for c in centers) / len(centers)
+                cy = sum(c[1] for c in centers) / len(centers)
+                cz = sum(c[2] for c in centers) / len(centers)
+                out = (points[j][0] - cx, points[j][1] - cy, points[j][2] - cz)
+                score += out[0] * drops[j][0] + out[1] * drops[j][1] + out[2] * drops[j][2]
+        if abs(score) < 1e-9:
+            # 两侧抵消（内部边）：用链首尾的字典序统一方向。
+            # 这样从任意一头开始选同一段边，切向与 drops 都一致。
+            score = (1.0 if tuple(points[0]) <= tuple(points[-1]) else -1.0)
+        if score < 0.0:
+            drops = [(-d[0], -d[1], -d[2]) for d in drops]
+
     for _ in range(smooth_passes):
         smoothed = []
         for j in range(n):
@@ -375,10 +402,24 @@ def build_frill(loop, p, seam_indices, vertex_base, rng, info):
             # 直接沿 o 位移会带上垂直分量——褶就上下抖了（用户报的“波动方向不对”）。
             # 投影掉沿环轴的分量后，褶严格在缝线所在的平面里一进一出；
             # 手作样例正是这样：外环半径 1.08..1.47，z 只有 0.018 的起伏。
+            #
+            # 但平面布料上的内部边是退化情形：o 就是布面法向、与环轴几乎平行，
+            # 投影后长度接近 0，_normalize 会退回默认方向（正好落在轴上），
+            # 褶深就变成了沿轴的整体位移——看起来像"褶边贴着布面、没有褶"。
+            # 退化时改用 T×axis：它天然在环平面内、垂直于缝线，是褶该摆的方向。
             dot_o = o[0] * axis[0] + o[1] * axis[1] + o[2] * axis[2]
-            pdir = _normalize((o[0] - dot_o * axis[0],
-                               o[1] - dot_o * axis[1],
-                               o[2] - dot_o * axis[2]))
+            flat = (o[0] - dot_o * axis[0],
+                    o[1] - dot_o * axis[1],
+                    o[2] - dot_o * axis[2])
+            if flat[0] * flat[0] + flat[1] * flat[1] + flat[2] * flat[2] < 1e-8:
+                flat = (t[1] * axis[2] - t[2] * axis[1],
+                        t[2] * axis[0] - t[0] * axis[2],
+                        t[0] * axis[1] - t[1] * axis[0])
+                # T×axis 有正负两种取法；选与“生长方向 h”点积更大的那个，
+                # 让褶朝着褶边伸展的一侧摆，而不是反向折回缝线里。
+                if flat[0] * h[0] + flat[1] * h[1] + flat[2] * h[2] < 0.0:
+                    flat = (-flat[0], -flat[1], -flat[2])
+            pdir = _normalize(flat)
             # 褶只在 P 上加偏移，q_h 一个字都不动（q_h 是沿生长方向的累计量，
             # 缩放它会把褶谷抬起/落下，同样变成上下抖动）。
             d = a_big * big.pleat(u, p.peak_width, p.crease_smooth)

@@ -281,7 +281,7 @@ def main():
     import json
     from mesh_generator import frill_generator, frill_presets
     LOOP_DATA_8 = json.dumps({"indices": list(range(1, 9)), "points": [[0, 0, 0]] * 8})
-    FRILL_HINT = "编辑模式下按住 Alt 点击开口边缘选中一圈循环边，再点生成"
+    FRILL_HINT = "编辑模式下选中一段连续的边（Alt+点击可选一整圈），再点生成"
     EDIT_HINT = "这个物体上还没有关联中的褶边"
     from mesh_generator import frill_generator, frill_presets
 

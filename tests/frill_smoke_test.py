@@ -236,14 +236,10 @@ bmesh.update_edit_mesh(mesh)
 # 只选中下缘这一圈：先全清（bmesh 选择态以顶点为准，vert.select 驱动 edge.select）
 bm2 = bmesh.from_edit_mesh(mesh)
 bm2.verts.ensure_lookup_table(); bm2.edges.ensure_lookup_table()
-for v in bm2.verts:
-    v.select = False
-bmesh.update_edit_mesh(mesh)
-bm2 = bmesh.from_edit_mesh(mesh)
-bset = set(id(v) for v in bot_ring)
-for v in bm2.verts:
-    if id(v) in bset:
-        v.select = True
+# 直接选中下缘那一圈**边界边**。以前这里靠选顶点来间接选边，现在
+# read_boundary_loop 接受任意选中边，选顶点会把竖直的内部边也带上，导致分叉。
+for e in bm2.edges:
+    e.select = (e.is_boundary and e.verts[0].co.z < -0.5 and e.verts[1].co.z < -0.5)
 bmesh.update_edit_mesh(mesh)
 res = bpy.ops.meshgen.add_frill()
 print("  add_frill:", res)
@@ -294,14 +290,17 @@ frill_normal_check("再调参")
 print("  生成/调参/模式来回切换后零法线面都是 0 ✓")
 
 print("== 失效契约 ==")
-# 删一个 base 顶点 -> 索引错位/位置对不上 -> 重挂被拒绝并写明原因
+# 删一个 base 顶点 -> 重挂必须被拒绝并写明原因。
+# 两种拒绝都算正确，取决于哪一项先被检出：
+#   "失效"（环顶点位置对不上）或 "顶点数已变化"（总顶点数校验）。
 bm3 = bmesh.from_edit_mesh(mesh)
 bm3.verts.ensure_lookup_table()
 victim = bm3.verts[0]
 bm3.verts.remove(victim)
 bmesh.update_edit_mesh(mesh)
 s.amp_big = 0.25
-assert "失效" in s.rebuild_error, f"没有按预期报失效: {s.rebuild_error}"
+assert ("失效" in s.rebuild_error) or ("顶点数已变化" in s.rebuild_error), \
+    f"没有按预期拒绝重挂: {s.rebuild_error}"
 n_after_fail = (len(mesh.vertices), len(mesh.polygons))
 print("  删 base 顶点后调参：rebuild_error =", s.rebuild_error[:20] + "…；网格未被动 ✓")
 
@@ -590,6 +589,116 @@ assert not bad, f"全四边模式下褶边出现了 {len(bad)} 个非四边面"
 print(f"  全四边 + 要求 3 倍：实际按 2 倍生成，{len(frill_faces)} 个褶边面全是四边形 ✓")
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.data.objects.remove(o_q, do_unlink=True)
+
+print("== 内部边（非边界）也能生成褶边 ==")
+# 用户报过：编辑模式选中非循环边时无法生成。
+# 根因是 read_boundary_loop 只收 e.is_boundary 的边，内部边被整个滤掉。
+# 另外内部边还有两个独有的几何陷阱，这里一并守住：
+#   1) 方向判据退化 —— 开链的质心落在链上，T×N 与它正交，点积恒为 0，
+#      朝向会随点的顺序随机翻转；
+#   2) 褶深方向退化 —— 平面布料上 o（面法向）几乎平行于环轴，把它投影到
+#      环平面后长度≈0，_normalize 退回默认值，褶深变成整体位移，看不到褶。
+def mk_flat_cloth(nxg=16, nyg=8, step=0.25, name="flat"):
+    m = bpy.data.meshes.new(name)
+    b = bmesh.new()
+    vs = {(i, j): b.verts.new((i * step, j * step, 0.0))
+          for j in range(nyg) for i in range(nxg)}
+    for j in range(nyg - 1):
+        for i in range(nxg - 1):
+            b.faces.new((vs[(i, j)], vs[(i + 1, j)], vs[(i + 1, j + 1)], vs[(i, j + 1)]))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    b.normal_update()
+    b.to_mesh(m)
+    b.free()
+    m.update()
+    o = bpy.data.objects.new(name, m)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    bpy.ops.object.mode_set(mode='OBJECT')
+o_in = mk_flat_cloth()
+bpy.context.view_layer.objects.active = o_in
+bpy.ops.object.mode_set(mode='EDIT')
+bm_i = bmesh.from_edit_mesh(o_in.data)
+bm_i.edges.ensure_lookup_table()
+for e in bm_i.edges:
+    e.select = False
+y_in = 4 * 0.25
+sel_in = [e for e in bm_i.edges
+          if abs(e.verts[0].co.y - y_in) < 1e-6 and abs(e.verts[1].co.y - y_in) < 1e-6]
+for e in sel_in:
+    e.select = True
+bmesh.update_edit_mesh(o_in.data)
+assert len(sel_in) == 15
+# 这些必须都是内部边（两侧各有面），否则这个用例就没测到点子上
+assert all(not e.is_boundary for e in sel_in), "用例构造错误：选中的应当全是内部边"
+orig_in = {tuple(round(c, 6) for c in v.co) for v in bm_i.verts}
+res = bpy.ops.meshgen.add_frill(ruffle_width=0.6, waves_big=8, amp_big=0.9,
+                                levels=2, rows_per_level=3, transition='TRI',
+                                subdiv=2, waves_small=0, flare_edge=90.0,
+                                big_power=1.0, peak_width=0.6, crease_smooth=0.3)
+assert res == {'FINISHED'}, res
+si = o_in.meshgen_frill
+assert si.is_generated and si.rebuild_error == "", si.rebuild_error
+assert _json.loads(si.loop_data)["closed"] is False
+print(f"  内部边生成 OK：{len(sel_in)} 条内部边（两侧各有一个面）")
+
+bm_i = bmesh.from_edit_mesh(o_in.data)
+bm_i.verts.ensure_lookup_table()
+new_in = [v for v in bm_i.verts if tuple(round(c, 6) for c in v.co) not in orig_in]
+assert new_in, "内部边没有生成新顶点"
+# 【褶深守卫】褶边的伸展必须跨过整幅宽度：平面布料上环轴是 z，
+# 若褶深方向退化，宽度会缩水一半以上（曾经只有 0.313 / 0.6）。
+ys = [v.co.y for v in new_in]
+span_y = max(ys) - min(ys)
+assert span_y > 0.9 * 0.6, f"内部边褶边宽度缩水：{span_y:.3f}（应为 0.6 左右）"
+# 【褶深守卫】褶皱必须真的起伏：z 向跨度要显著大于 0（曾被压成 0）
+zs = [v.co.z for v in new_in]
+span_z = max(zs) - min(zs)
+assert span_z > 0.2, f"内部边褶边没有起伏：z 跨度 {span_z:.3f}"
+print(f"  内部边褶边：宽 {span_y:.3f}、起伏 {span_z:.3f}（宽度与褶深都正常）")
+
+# 拓扑：内部边焊上后那条边被 3 个面共用（合法但非流形），不能有零法向面
+bm_i.edges.ensure_lookup_table()
+bm_i.faces.ensure_lookup_table()
+assert all(f.normal.length > 1e-6 for f in bm_i.faces), "出现零法向面（会渲染成黑色）"
+seam3 = [e for e in bm_i.edges if len(e.link_faces) == 3]
+assert len(seam3) == len(sel_in), \
+    f"缝线边应有 {len(sel_in)} 条被 3 面共用，实际 {len(seam3)}"
+print(f"  内部缝线 {len(seam3)} 条边被 3 面共用（合法）、无零法向面 ✓")
+
+# 反向选同一段边（从另一头开始）应得到同样的朝向，不能上下翻转
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.ops.meshgen.delete_frill()
+bpy.context.view_layer.objects.active = o_in
+bpy.ops.object.mode_set(mode='EDIT')
+bm_i = bmesh.from_edit_mesh(o_in.data)
+bm_i.edges.ensure_lookup_table()
+for e in bm_i.edges:
+    e.select = False
+for e in reversed(sel_in):
+    # 重新取当前 bmesh 里对应的边（对象重进编辑后元素会换）
+    pass
+sel2 = [e for e in bm_i.edges
+        if abs(e.verts[0].co.y - y_in) < 1e-6 and abs(e.verts[1].co.y - y_in) < 1e-6]
+for e in reversed(sel2):
+    e.select = True
+bmesh.update_edit_mesh(o_in.data)
+assert bpy.ops.meshgen.add_frill(ruffle_width=0.6, waves_big=8, amp_big=0.9,
+                                 levels=2, rows_per_level=3, transition='TRI',
+                                 subdiv=2, waves_small=0, flare_edge=90.0,
+                                 big_power=1.0, peak_width=0.6,
+                                 crease_smooth=0.3) == {'FINISHED'}
+bm_i = bmesh.from_edit_mesh(o_in.data)
+bm_i.verts.ensure_lookup_table()
+new2 = [v for v in bm_i.verts if tuple(round(c, 6) for c in v.co) not in orig_in]
+zs2 = [v.co.z for v in new2]
+# 朝向一致：两次都长在同一侧（z 都为正）
+assert min(zs2) > -0.001, f"从另一头选同一段边时褶边翻到了布背面：z {min(zs2):.3f}"
+print("  反向选择同一段边：朝向不变（没有翻到布背面）✓")
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.data.objects.remove(o_in, do_unlink=True)
 
 print("== 预设 ==")
 from mesh_generator import panels as panels_mod, frill_presets

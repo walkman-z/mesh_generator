@@ -46,11 +46,11 @@ def draw_frill(layout, context, obj):
     layout.label(text="边界褶边", icon='MOD_SIMPLEDEFORM')
 
     if context.mode != 'EDIT_MESH':
-        layout.label(text="编辑模式下按住 Alt 点击开口边缘选中一圈循环边，再点生成",
+        layout.label(text="编辑模式下选中一段连续的边（Alt+点击可选一整圈），再点生成",
                      icon='INFO')
         return
 
-    layout.operator("meshgen.add_frill", text="从选中的循环边生成", icon='ADD')
+    layout.operator("meshgen.add_frill", text="从选中的边生成", icon='ADD')
     if obj is None or obj.type != 'MESH':
         return
     settings = obj.meshgen_frill

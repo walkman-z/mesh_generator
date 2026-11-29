@@ -116,35 +116,40 @@ def _internal_props():
 
 
 def read_boundary_loop(context):
-    """读编辑模式下选中的边界边。
+    """读编辑模式下选中的边，走成一条链（闭合的一圈，或一段开链）。
 
-    支持两种选择：
-    - 一整圈闭合的边界循环边（Alt+点击开口边缘）；
-    - 一段连续的开链（不闭合也可以），褶边从链的两端自由结束。
+    不要求选中的边是边界边：内部边上也能长褶边。
+
+    两种情形的区别：
+    - 边界边只有一侧有面。褶边焊上去后那条边被 2 个面共用，仍是流形，
+      褶边沿原面的延续方向长出去（像荷叶边）。
+    - 内部边两侧都有面。褶边焊上去后那条边会被 3 个面共用——这在 Blender 里
+      合法（能显示、能渲染），但拓扑上不是流形。褶边会从布面立起来
+      （沿 flar_edge 从面内转向面外），不会穿模。
+
     返回 (ok, 顶点索引列表, 坐标列表, 每点相邻面法向列表, closed, 提示文字)。
-    校验：选中的边必须都是边界边；必须连成一条链（不分支、不多段）；
-    点数 >= MIN_LOOP。
+    校验：选中的边必须连成一条链（不分支、不多段）；点数 >= MIN_LOOP。
     """
     obj = context.edit_object
     if obj is None or obj.type != 'MESH':
-        return False, None, None, None, False, "请在网格物体的编辑模式下选中边界边"
+        return False, None, None, None, None, False, "请在网格物体的编辑模式下选中一段边"
     me = obj.data
     bm = bmesh.from_edit_mesh(me)
     bm.edges.ensure_lookup_table()
     bm.verts.ensure_lookup_table()
-    sel_edges = [e for e in bm.edges if e.select and e.is_boundary]
+    sel_edges = [e for e in bm.edges if e.select]
     if not sel_edges:
-        return False, None, None, None, False, \
-            "没有选中的边界边：请选中开口边缘（Alt+点击可选一整圈循环边）"
+        return False, None, None, None, None, False, \
+            "没有选中任何边：请选中一段连续的边（或 Alt+点击选中一整圈循环边）"
 
-    # 选中的边界边必须连成一条链：每个顶点最多连 2 条选中边，且全连通
+    # 选中的边必须连成一条链：每个顶点最多连 2 条选中边，且全连通
     deg = {}
     for e in sel_edges:
         for v in e.verts:
             deg[v] = deg.get(v, 0) + 1
     if any(d > 2 for d in deg.values()):
-        return False, None, None, None, False, \
-            "选中的边界边在某个顶点处分叉了，请只选一条连续的线"
+        return False, None, None, None, None, False, \
+            "选中的边在某个顶点处分叉了，请只选一条连续的线"
     ends = [v for v, d in deg.items() if d == 1]
     if len(ends) == 0:
         closed = True
@@ -153,56 +158,58 @@ def read_boundary_loop(context):
         closed = False
         start = ends[0]
     else:
-        return False, None, None, None, False, \
+        return False, None, None, None, None, False, \
             "选中的边没有连成一条线（可能是几段分开的边），请选连续的一条"
 
     # 从一端（或闭合时任一点）沿选中边走出顶点顺序
     chain_verts = [start]
     cur_v = start
-    prev_v = None
     used = set()
     while True:
         nxt = None
         for e in cur_v.link_edges:
-            if e.is_boundary and e.select and e not in used:
+            if e.select and e not in used:
                 nxt = e
                 break
         if nxt is None:
             break
         used.add(nxt)
-        prev_v, cur_v = cur_v, (nxt.verts[0] if nxt.verts[1] is cur_v else nxt.verts[1])
+        cur_v = nxt.verts[0] if nxt.verts[1] is cur_v else nxt.verts[1]
         if cur_v is start:
             break                      # 闭合，回到起点
         chain_verts.append(cur_v)
     if len(used) != len(sel_edges):
-        return False, None, None, None, False, \
-            "选中的边界边有断开的部分，请选连续的一条线"
+        return False, None, None, None, None, False, \
+            "选中的边有断开的部分，请选连续的一条线"
 
     n = len(chain_verts)
     if n < MIN_LOOP:
-        return False, None, None, None, False, f"这条线只有 {n} 个顶点，至少需要 {MIN_LOOP}"
+        return False, None, None, None, None, False, f"这条线只有 {n} 个顶点，至少需要 {MIN_LOOP}"
 
-    # 校正遍历方向：上面是从任意一端出发走的，顺/逆取决于 Blender 内部的边顺序，
-    # 两次可能不同。方向错了，生成出来的褶边整片法线会翻转。
-    # 判据：边界边只有一个相邻面；褶边焊接面会沿 c1→c 走这条边，所以原网格面
-    # 必须沿 c→c1 走，二者才反向（相邻面绕向相反才是一致的）。
-    v0, v1 = chain_verts[0], chain_verts[1]
-    face = next((f for f in v0.link_faces if v1 in f.verts), None)
-    if face is not None:
-        order = list(face.verts)
-        forward = any(order[i] is v0 and order[(i + 1) % len(order)] is v1
-                      for i in range(len(order)))
-        if not forward:
-            chain_verts.reverse()      # 反向后每条边界边都与原网格面反向
+    # 校正遍历方向：从任意一端出发，顺/逆取决于 Blender 内部的边顺序。
+    # 方向错了，整片褶边会朝另一侧长（法线也跟着翻）。
+    # 判据只在**全边界**链上成立：边界边只有一个相邻面，可以判定原网格面沿
+    # 哪边走。内部边两侧各有一个面、方向相反，无论怎么走都"有一个同向"，
+    # 判不出唯一答案——这种情况交给 loop_frames 的质心判据决定朝哪一侧。
+    if all(e.is_boundary for e in sel_edges):
+        v0, v1 = chain_verts[0], chain_verts[1]
+        face = next((f for f in v0.link_faces if v1 in f.verts), None)
+        if face is not None:
+            order = list(face.verts)
+            forward = any(order[i] is v0 and order[(i + 1) % len(order)] is v1
+                          for i in range(len(order)))
+            if not forward:
+                chain_verts.reverse()      # 反向后每条边界边都与原网格面反向
 
     points = [tuple(v.co) for v in chain_verts]
-    normals = []
+    normals, face_centers = [], []
     for v in chain_verts:
-        ns = [tuple(f.normal) for f in v.link_faces]
-        normals.append(ns or [(0.0, 0.0, 1.0)])
+        fs = v.link_faces
+        normals.append([tuple(f.normal) for f in fs] or [(0.0, 0.0, 1.0)])
+        face_centers.append([tuple(f.calc_center_median()) for f in fs])
     bm.verts.ensure_lookup_table()
     indices = [v.index for v in chain_verts]
-    return True, indices, points, normals, closed, ""
+    return True, indices, points, normals, face_centers, closed, ""
 
 
 def _loop_of(obj, settings):
@@ -237,7 +244,7 @@ def _loop_of(obj, settings):
     lookup = {}
     for v in bm.verts:
         lookup.setdefault((round(v.co.x, 6), round(v.co.y, 6), round(v.co.z, 6)), v)
-    seam, normals = [], []
+    seam, normals, face_centers = [], [], []
     for co in points:
         v = lookup.get((round(co[0], 6), round(co[1], 6), round(co[2], 6)))
         if v is None:
@@ -245,11 +252,13 @@ def _loop_of(obj, settings):
                 bm.free()
             return None, None, None, "原网格顶点位置已变化，褶边关联失效；请解除后重新生成"
         seam.append(v.index)
-        ns = [tuple(f.normal) for f in v.link_faces]
-        normals.append(ns or [(0.0, 0.0, 1.0)])
+        fs = v.link_faces
+        normals.append([tuple(f.normal) for f in fs] or [(0.0, 0.0, 1.0)])
+        face_centers.append([tuple(f.calc_center_median()) for f in fs])
     if not in_edit:
         bm.free()
-    tangents, drops = loop_frames(points, normals, closed=closed)
+    tangents, drops = loop_frames(points, normals, closed=closed,
+                                  face_centers=face_centers)
     return BoundaryLoop(points, tangents, drops, closed=closed), seam, normals, ""
 
 
@@ -454,7 +463,7 @@ def regenerate(obj):
 
 
 class MESHGEN_OT_add_frill(Operator):
-    """从选中的边界循环边生成焊进原网格的褶边"""
+    """从选中的边生成焊进原网格的褶边"""
     bl_idname = "meshgen.add_frill"
     bl_label = "边界褶边"
     bl_options = {'REGISTER', 'UNDO'}
@@ -469,7 +478,7 @@ class MESHGEN_OT_add_frill(Operator):
         t0 = time.perf_counter()
         obj = context.edit_object
         if obj is None or obj.type != 'MESH' or context.mode != 'EDIT_MESH':
-            self.report({'ERROR'}, "请在网格物体的编辑模式下选中一圈边界循环边")
+            self.report({'ERROR'}, "请在网格物体的编辑模式下选中一段连续的边")
             return {'CANCELLED'}
         settings = getattr(obj, SETTINGS)
 
@@ -497,7 +506,7 @@ class MESHGEN_OT_add_frill(Operator):
             self.report({'INFO'}, "已清理网格里上次残留的褶边几何")
 
         # 读边界必须放在清理之后：清理会删面删点，之前记下的顶点索引就失效了
-        ok, indices, points, normals, closed, error = read_boundary_loop(context)
+        ok, indices, points, normals, face_centers, closed, error = read_boundary_loop(context)
         if not ok:
             self.report({'ERROR'}, error)
             return {'CANCELLED'}
