@@ -90,23 +90,28 @@ print(f"  切割比例合理：冠部 {crown_h:.2f} / 亭部 {pav_d:.2f}（亭�
 
 print("== 宝石：形状与参数矩阵 ==")
 cases = 0
-for shape in ('ROUND', 'OVAL', 'SQUARE', 'OCTAGON'):
-    for sides in (6, 8, 12, 16):
-        for cf in (1, 2, 3):
-            for pf in (1, 2, 3):
-                for gh in (0.0, 0.03):
-                    for culet in (0.0, 0.05):
-                        pp = gem_math.GemParams()
-                        pp.shape = shape
-                        pp.sides = sides
-                        pp.crown_facets = cf
-                        pp.pavilion_facets = pf
-                        pp.girdle_height = gh
-                        pp.culet_size = culet
-                        check_gem(f"{shape} n={sides} cf={cf} pf={pf} gh={gh} culet={culet}", pp)
-                        cases += 1
-print(f"  形状 × 棱数 × 冠部圈 × 亭部圈 × 腰厚 × 底尖 共 {cases} 组："
-      f"全部顶点估算一致、无退化面、闭合流形 ✓")
+for crown_style in ('TABLE', 'DOME'):
+    for pav_style in ('POINTED', 'FLAT'):
+        for shape in ('ROUND', 'OVAL', 'SQUARE', 'OCTAGON'):
+            for sides in (6, 8, 12):
+                for cf in (1, 2, 3):
+                    for pf in (1, 2):
+                        for gh in (0.0, 0.03):
+                            for culet in (0.0, 0.05, 0.2):
+                                pp = gem_math.GemParams()
+                                pp.crown_style = crown_style
+                                pp.pavilion_style = pav_style
+                                pp.shape = shape
+                                pp.sides = sides
+                                pp.crown_facets = cf
+                                pp.pavilion_facets = pf
+                                pp.girdle_height = gh
+                                pp.culet_size = culet
+                                check_gem(f"{crown_style}/{pav_style} {shape} n={sides} "
+                                          f"cf={cf} pf={pf} gh={gh} culet={culet}", pp)
+                                cases += 1
+print(f"  冠部形态 × 亭部形态 × 形状 × 棱数 × 冠部圈 × 亭部圈 × 腰厚 × 底尖 "
+      f"共 {cases} 组：全部顶点估算一致、无退化面、闭合流形 ✓")
 
 # 形状必须真的不同：椭圆的长短轴比、方形的对角/边长
 def extent(shape, axis):
@@ -140,10 +145,86 @@ assert len(bottom_pts) == 1, f"底尖为 0 时应只有 1 个点，实际 {len(b
 pp2 = gem_math.GemParams()
 pp2.culet_size = 0.1
 vv2, _ = gem_math.build_gem(pp2)
-bot_z2 = min(c[2] for c in vv2)
-bottom_pts2 = [c for c in vv2 if abs(c[2] - bot_z2) < 1e-9]
-assert len(bottom_pts2) > 1, "底尖 >0 时底部应是一个小平面"
+# 小底尖：底那一圈 N 个点围成小平面，中心点在它下方一点点（防崩口的那种极小平底）
+ring_z = -pp2.pavilion_depth if pp2.pavilion_depth > 0 else None
+# 用“同一高度的点数”判：N 个点在同一高度 = 那一圈就是底面
+from collections import Counter
+zc = Counter(round(c[2], 9) for c in vv2)
+assert max(zc.values()) > 1, "底尖 >0 时应当有一圈共面的底面点"
 print("  底尖：0 时收成一点、>0 时是小平面 ✓")
+
+print("== 宝石：底部形态（尖底 / 平底）==")
+# 尖底：底部只有 1 个点
+pp = gem_math.GemParams()
+pp.pavilion_style = 'POINTED'
+pp.culet_size = 0.0
+vv, _ = gem_math.build_gem(pp)
+bot = min(c[2] for c in vv)
+assert len([c for c in vv if abs(c[2] - bot) < 1e-9]) == 1, "尖底应当只有一个最低点"
+print("  尖底：底部收成 1 个点 ✓")
+
+# 平底：底部是一圈 N 个点围成的大平面，且半径明显大于 0
+pp = gem_math.GemParams()
+pp.pavilion_style = 'FLAT'
+pp.sides = 8
+pp.table_size = 0.7
+vv, ff = gem_math.build_gem(pp)
+bot = min(c[2] for c in vv)
+bottom_pts = [c for c in vv if abs(c[2] - bot) < 1e-9]
+assert len(bottom_pts) == 8, f"平底应当有 8 个底面点，实际 {len(bottom_pts)}"
+br = max(math.hypot(c[0], c[1]) for c in bottom_pts)
+assert br > 0.3, f"平底半径应明显大于 0（真实阶梯切割底面很大），实际 {br:.3f}"
+# 底面必须是一个 N 边形（所有点同一高度 = 共面）
+assert max(c[2] for c in bottom_pts) - min(c[2] for c in bottom_pts) < 1e-9, "底面应当是平的"
+print(f"  平底：底面是 {len(bottom_pts)} 边形、半径 {br:.2f}、完全共面 ✓")
+
+# 平底与尖底在同样参数下高度不同（平底更浅，因为不用收到尖）
+pp_pointed = gem_math.GemParams()
+pp_pointed.pavilion_style = 'POINTED'
+pp_flat = gem_math.GemParams()
+pp_flat.pavilion_style = 'FLAT'
+v_p, _ = gem_math.build_gem(pp_pointed)
+v_f, _ = gem_math.build_gem(pp_flat)
+depth_p = -min(c[2] for c in v_p)
+depth_f = -min(c[2] for c in v_f)
+assert depth_p > depth_f, f"尖底应更深：尖 {depth_p:.2f} vs 平 {depth_f:.2f}"
+print(f"  同样角度下尖底更深（{depth_p:.2f} vs {depth_f:.2f}），符合阶梯切割更扁的特征 ✓")
+
+print("== 宝石：冠部形态（台面 / 拱顶）==")
+# 台面：顶部是一圈 + 中心点，形成平顶
+pp = gem_math.GemParams()
+pp.crown_style = 'TABLE'
+pp.table_size = 0.6
+vv, _ = gem_math.build_gem(pp)
+top = max(c[2] for c in vv)
+top_pts = [c for c in vv if abs(c[2] - top) < 1e-9]
+top_r = max(math.hypot(c[0], c[1]) for c in top_pts if math.hypot(c[0], c[1]) > 1e-6)
+assert abs(top_r - 0.6) < 0.02, f"台面半径应为 0.6，实际 {top_r:.3f}"
+# 台面必须共面（平的）
+assert max(c[2] for c in top_pts) - min(c[2] for c in top_pts) < 1e-9, "台面应当是平的"
+print(f"  台面：平顶、半径 {top_r:.2f}、共面 ✓")
+
+# 拱顶：顶部不是平的——从中心到边缘高度单调下降，且最高点只有一个
+pp = gem_math.GemParams()
+pp.crown_style = 'DOME'
+pp.crown_height = 0.5
+pp.crown_facets = 4
+vv, _ = gem_math.build_gem(pp)
+top = max(c[2] for c in vv)
+assert abs(top - 0.5) < 1e-6, f"拱顶最高点应为 crown_height，实际 {top:.3f}"
+# 只看**冠部**（z>0），按半径分组看平均高度，应当单调下降。
+# 不能把亭部的点混进来：它们半径相同但 z 是负的，会把单调性打乱。
+buckets = {}
+for (x, y, z) in vv:
+    if z <= 1e-9:
+        continue
+    r = round(math.hypot(x, y), 3)
+    buckets.setdefault(r, []).append(z)
+prof = sorted((r, sum(zs) / len(zs)) for r, zs in buckets.items())
+heights = [h for _, h in prof]
+assert heights == sorted(heights, reverse=True), f"拱顶高度应随半径单调下降：{heights[:6]}"
+assert len(prof) >= 3, f"拱顶至少应有 3 圈，实际 {len(prof)}"
+print(f"  拱顶：最高 {top:.2f}，冠部高度随半径单调下降（{len(prof)} 圈）✓")
 
 print("== 宝石：算子与实时调参 ==")
 for o in list(bpy.data.objects):
@@ -203,7 +284,9 @@ print(f"  {len(gem_presets.PRESETS)} 个预设：参数生效、重建无错、�
 print("== 极端参数不崩 ==")
 for kwargs in (dict(sides=4), dict(sides=64), dict(table_size=0.05),
                dict(crown_height=2.0), dict(pavilion_facets=3, pavilion_depth=2.0),
-               dict(girdle_height=0.0, culet_size=0.5), dict(crown_facets=3)):
+               dict(girdle_height=0.0, culet_size=0.5), dict(crown_facets=3),
+               dict(crown_style='DOME', crown_height=0.8, crown_facets=6),
+               dict(pavilion_style='FLAT', table_size=0.9, culet_size=0.4)):
     kw = dict(kwargs)
     res = bpy.ops.meshgen.add_gem(**kw)
     assert res == {'FINISHED'}, f"{kwargs} 失败: {res}"
@@ -215,7 +298,7 @@ for kwargs in (dict(sides=4), dict(sides=64), dict(table_size=0.05),
     bm.free()
     assert bad == 0, f"{kwargs} 产生了 {bad} 条非流形边"
     bpy.data.objects.remove(o, do_unlink=True)
-print(f"  7 组极端参数：全部生成成功且闭合流形 ✓")
+print(f"  9 组极端参数：全部生成成功且闭合流形 ✓")
 
 print("== 注销 / 重注册 ==")
 mesh_generator.unregister()

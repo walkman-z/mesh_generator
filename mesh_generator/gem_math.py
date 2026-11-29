@@ -35,7 +35,7 @@ class GemParams:
         'table_size', 'crown_height', 'crown_angle', 'crown_facets',
         'girdle_height',
         'pavilion_depth', 'pavilion_angle', 'pavilion_facets',
-        'culet_size', 'twist',
+        'culet_size', 'crown_style', 'pavilion_style', 'twist',
         'smooth_shade', 'scale',
     )
 
@@ -54,7 +54,12 @@ class GemParams:
         self.pavilion_depth = 0.0   # 亭部深度；0 表示由 pavilion_angle 自动推算
         self.pavilion_angle = 41.0  # 亭部刻面与水平的夹角（度）
         self.pavilion_facets = 2    # 亭部刻面圈数：1 或 2
-        self.culet_size = 0.0       # 底尖半径；0 表示收成一点
+        self.culet_size = 0.0       # 底尖/底面半径；0 = 收成一点
+        # 冠部形态：TABLE = 平坦台面 + 刻面（明亮式）；DOME = 圆拱顶（蛋面）
+        self.crown_style = 'TABLE'
+        # 亭部形态：POINTED = 锥形收敛到小底尖；FLAT = 阶梯式收窄到**大平面底**
+        # （祖母绿式、阿斯切、玫瑰式这类阶梯切割都是平底，不是尖底）
+        self.pavilion_style = 'POINTED'
 
         self.twist = 0.0            # 整体绕 Z 旋转（度）
         # 刻面宝石必须平面着色，否则丢了硬边反光；参数保留是为了和别的生成器一致
@@ -142,12 +147,25 @@ def _auto_crown_height(p):
     return dr * math.tan(math.radians(max(1.0, p.crown_angle)))
 
 
+def _bottom_radius(p):
+    """亭部最底处的半径。
+
+    POINTED（明亮式、公主方等）：等于 culet_size，0 表示收成尖点。
+    FLAT（祖母绿式、阿斯切等阶梯切割）：底部是一个**大平面**。
+    真实阶梯切割的底面通常和台面差不多大，而不是一个小尖——
+    因此取 culet_size 与 table_size*0.55 的较大者。
+    """
+    if p.pavilion_style == 'FLAT':
+        return min(max(p.culet_size, p.table_size * 0.55), 0.9)
+    return max(0.0, p.culet_size)
+
+
 def _auto_pavilion_depth(p):
-    """亭部深度：从腰部半径差与角度算出来。"""
+    """亭部深度：从腰部到最底处的水平收窄量与角度算出来。"""
     if p.pavilion_depth > 1e-9:
         return p.pavilion_depth
-    return p.girdle_radius * (1.0 - p.culet_size) * \
-        math.tan(math.radians(max(1.0, p.pavilion_angle)))
+    dr = 1.0 - _bottom_radius(p)
+    return p.girdle_radius * dr * math.tan(math.radians(max(1.0, p.pavilion_angle)))
 
 
 def count_vertices(p):
@@ -159,16 +177,25 @@ def count_vertices(p):
       + 亭部 (pavilion_facets-1) 圈 + 底尖 1 点（或一圈，culet_size>0）
     """
     n = max(4, int(p.sides))
-    crown_rings = 1 + max(0, int(p.crown_facets) - 1)
+    if p.crown_style == 'DOME':
+        # 穹顶：crown_facets 圈（顶部小圆 → 接近腰部，最后一圈由腰部补上）
+        crown_rings = max(2, int(p.crown_facets))
+    else:
+        crown_rings = 1 + max(0, int(p.crown_facets) - 1)
     pav_rings = max(0, int(p.pavilion_facets) - 1)
     girdle_rings = 2 if p.girdle_height > 1e-9 else 1
-    # 底尖有半径时，亭部多收紧一圈（那一圈本身就是小平面）
-    if p.culet_size > 1e-9:
+    # 底部有半径时，亭部多收紧一圈（那一圈本身就是底面）
+    if _bottom_radius(p) > 1e-9:
         pav_rings += 1
     rings = crown_rings + girdle_rings + pav_rings
     total = n * rings
-    total += 1          # 台面中心点
-    total += 1          # 底尖中心点
+    # 顶部封口：DOME 用 N 边形（不补点）；TABLE 补一个台面中心点
+    if p.crown_style != 'DOME':
+        total += 1
+    # 底部封口：平底用 N 边形（不补点）；尖底/小底尖补一个中心点
+    flat = (p.pavilion_style == 'FLAT' and _bottom_radius(p) > 1e-9)
+    if not flat:
+        total += 1
     return total
 
 
@@ -187,16 +214,31 @@ def build_gem(p):
     verts, faces = [], []
     rings = []          # 依次记下每一圈的 (起始下标, 半径系数)
 
-    # --- 冠部：从台面往下到腰部上沿 ---
-    # 台面半径
-    table_r = min(max(p.table_size, 0.02), 0.98)
-    rings.append((_ring(verts, _outline_pts(p, n, table_r), crown_h), table_r))
-    # 冠部中间的刻面圈（crown_facets=2 时有一圈过渡）
-    for i in range(1, crown_facets):
-        t = i / crown_facets
-        r = table_r + (1.0 - table_r) * t
-        z = crown_h * (1.0 - t)
-        rings.append((_ring(verts, _outline_pts(p, n, r), z), r))
+    # --- 冠部：从顶端往下到腰部上沿 ---
+    if p.crown_style == 'DOME':
+        # 蛋面（素面）：没有台面，用一段圆弧从顶部平滑鼓到腰部。
+        # 半径按 cos、高度按 sin 分布，形成饱满的穹顶；这是欧泊、绿松石、
+        # 翡翠常见的打磨形式，顶部是一个圆滑的面而不是一圈刻面。
+        dome_steps = max(2, crown_facets)
+        # 顶点那一圈半径不为 0（否则会与顶点封口形成零面积扇形），
+        # 用一个小圆面作为顶盖；真正的顶部由下面的平面 N 边形封住。
+        # 只走到 dome_steps-1：最后一圈的 (r=1, z=0) 与腰部上沿完全重合，
+        # 生成出来就是一圈零面积四边形。腰部那一圈由下面统一加上。
+        for i in range(dome_steps):
+            t = i / dome_steps              # 0 = 顶部小圆，趋近 1 = 接近腰部
+            r_here = sin(t * pi * 0.5)
+            z = crown_h * cos(t * pi * 0.5)
+            r_here = max(r_here, 0.06)       # 顶部留一个可见的小圆面
+            rings.append((_ring(verts, _outline_pts(p, n, r_here), z), r_here))
+    else:
+        # 平坦台面 + 刻面
+        table_r = min(max(p.table_size, 0.02), 0.98)
+        rings.append((_ring(verts, _outline_pts(p, n, table_r), crown_h), table_r))
+        for i in range(1, crown_facets):
+            t = i / crown_facets
+            r = table_r + (1.0 - table_r) * t
+            z = crown_h * (1.0 - t)
+            rings.append((_ring(verts, _outline_pts(p, n, r), z), r))
     # 腰部上沿
     rings.append((_ring(verts, _outline_pts(p, n, 1.0), gh * 0.5), 1.0))
 
@@ -205,14 +247,16 @@ def build_gem(p):
         rings.append((_ring(verts, _outline_pts(p, n, 1.0), -gh * 0.5), 1.0))
 
     # --- 亭部：从腰部往下收 ---
-    # 最后一圈只有当底尖有半径（culet_size>0）时才生成；
-    # 否则最后一圈会缩到半径 0、8 个顶点全重合在原点，再扇到中心点就是零面积面。
+    # 底部半径：尖底 = culet_size（0 收成点）；平底 = 一个大平面
+    bottom_r = _bottom_radius(p)
+    # 最后一圈只有当底部有半径时才生成；否则最后一圈会缩到半径 0、
+    # 所有顶点重合在原点，再扇到中心点就是零面积面。
     pav_steps = pav_facets
-    if p.culet_size <= 1e-9:
+    if bottom_r <= 1e-9:
         pav_steps = pav_facets - 1        # 少收一圈，最后交给中心点
     for i in range(1, pav_steps + 1):
         t = i / pav_facets
-        r = 1.0 + (p.culet_size - 1.0) * t
+        r = 1.0 + (bottom_r - 1.0) * t
         z = -pav_d * t
         rings.append((_ring(verts, _outline_pts(p, n, r), z), r))
 
@@ -220,22 +264,33 @@ def build_gem(p):
     for (a, _ra), (b, _rb) in zip(rings, rings[1:]):
         _bridge(faces, a, b, n)
 
-    # 台面封口（朝上）
-    top_c = len(verts)
-    verts.append((0.0, 0.0, crown_h))
-    _fan(faces, top_c, rings[0][0], n, up=True)
+    # 顶部封口（朝上）。
+    # TABLE：台面是一圈刻面围成的平面，用中心点扇封（视觉上是平的台面）。
+    # DOME：顶部那个小圆就是穹顶的顶，直接用**平面 N 边形**封住，
+    #       不再补中心点——否则会与 0.06 半径的小圈形成一圈薄扇形。
+    if p.crown_style == 'DOME':
+        top_ring = rings[0][0]
+        faces.append(tuple(top_ring + ((n - 1 - k) % n) for k in range(n)))
+    else:
+        top_c = len(verts)
+        verts.append((0.0, 0.0, crown_h))
+        _fan(faces, top_c, rings[0][0], n, up=True)
 
-    # 底尖封口（朝下）
+    # 底部封口（朝下）
     last_ring, last_r = rings[-1]
-    if p.culet_size <= 1e-9:
-        # 收成一点
+    if bottom_r <= 1e-9:
+        # 收成一点：扇形封到尖点
         bot_c = len(verts)
         verts.append((0.0, 0.0, -pav_d))
         _fan(faces, bot_c, last_ring, n, up=False)
+    elif p.pavilion_style == 'FLAT':
+        # 平底：最后一圈本身就是一个平面，用**一个 N 边形**封住，
+        # 不再补中心点。阶梯切割的底面是完整平面，不是扇形拼出来的锥面。
+        faces.append(tuple(last_ring + k for k in range(n)))
     else:
-        # 小平面底尖
+        # 小底尖：补一个中心点扇形收口（真实宝石常磨一个极小的底面防崩口）
         bot_c = len(verts)
-        verts.append((0.0, 0.0, -pav_d))
+        verts.append((0.0, 0.0, -pav_d - 1e-6 * max(p.girdle_radius, 1.0)))
         _fan(faces, bot_c, last_ring, n, up=False)
 
     if p.scale != 1.0:

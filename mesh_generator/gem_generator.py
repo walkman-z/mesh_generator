@@ -54,6 +54,13 @@ def gem_props(update=None):
         'girdle_radius': FloatProperty(
             name="腰部半径", default=_D.girdle_radius, min=0.01, soft_max=5.0, **options),
 
+        'crown_style': EnumProperty(
+            name="冠部形态",
+            items=[
+                ('TABLE', "平顶台面", "平坦的台面 + 一圈斜面刻面，明亮式的做法"),
+                ('DOME', "蛋面穹顶", "没有台面，顶部圆滑鼓起——欧泊、绿松石、翡翠的素面打磨"),
+            ],
+            default=_D.crown_style, **options),
         'table_size': FloatProperty(
             name="台面大小", default=_D.table_size, min=0.05, max=0.95,
             description="台面半径与腰部半径之比；越大顶面越平、冠部越矮", **options),
@@ -64,8 +71,9 @@ def gem_props(update=None):
             name="冠部角度 (°)", default=_D.crown_angle, min=1.0, max=89.0,
             description="冠部刻面与水平的夹角；冠部高度为 0 时用它推算高度", **options),
         'crown_facets': IntProperty(
-            name="冠部刻面圈数", default=_D.crown_facets, min=1, max=3,
-            description="1 = 台面到腰部一圈刻面；2 以上中间多几圈过渡", **options),
+            name="冠部刻面圈数", default=_D.crown_facets, min=1, max=12,
+            description="平顶时 1 = 台面到腰部一圈刻面，2 以上中间多几圈过渡；"
+                        "蛋面穹顶时圈数越多越圆滑", **options),
 
         'girdle_height': FloatProperty(
             name="腰部厚度", default=_D.girdle_height, min=0.0, soft_max=0.3,
@@ -77,8 +85,15 @@ def gem_props(update=None):
         'pavilion_angle': FloatProperty(
             name="亭部角度 (°)", default=_D.pavilion_angle, min=1.0, max=89.0,
             description="亭部刻面与水平的夹角；亭部深度为 0 时用它推算深度", **options),
+        'pavilion_style': EnumProperty(
+            name="亭部形态",
+            items=[
+                ('POINTED', "尖底", "锥形收到一个小底尖，明亮式、公主方、椭圆都是这样"),
+                ('FLAT', "平底", "阶梯式收窄到底部一个大平面——祖母绿式、阿斯切这类都是平底"),
+            ],
+            default=_D.pavilion_style, **options),
         'pavilion_facets': IntProperty(
-            name="亭部刻面圈数", default=_D.pavilion_facets, min=1, max=3,
+            name="亭部刻面圈数", default=_D.pavilion_facets, min=1, max=12,
             description="1 = 腰部到尖端一圈刻面；2 以上中间多几圈", **options),
         'culet_size': FloatProperty(
             name="底尖大小", default=_D.culet_size, min=0.0, max=0.5,
@@ -173,7 +188,9 @@ def draw_params(layout, s):
 
     layout.separator()
     layout.label(text="冠部（顶部）", icon='TRIA_UP')
-    layout.prop(s, "table_size")
+    layout.prop(s, "crown_style")
+    if s.crown_style == 'TABLE':
+        layout.prop(s, "table_size")
     layout.prop(s, "crown_facets")
     layout.prop(s, "crown_height")
     if s.crown_height <= 0.0:
@@ -187,12 +204,15 @@ def draw_params(layout, s):
 
     layout.separator()
     layout.label(text="亭部（底部）", icon='TRIA_DOWN')
+    layout.prop(s, "pavilion_style")
     layout.prop(s, "pavilion_facets")
     layout.prop(s, "pavilion_depth")
     if s.pavilion_depth <= 0.0:
         layout.prop(s, "pavilion_angle")
     else:
         layout.label(text="亭部深度已指定，角度不再参与计算", icon='INFO')
+    if s.pavilion_style == 'FLAT':
+        layout.label(text="平底：底部是一个大平面，底尖大小可再放大它", icon='INFO')
     layout.prop(s, "culet_size")
 
     layout.separator()
