@@ -25,16 +25,20 @@ import bpy  # noqa: E402
 import mesh_generator  # noqa: E402
 from mesh_generator import (live, panels, presets, shell_generator,  # noqa: E402
                             skirt_generator, skirt_presets,
-                            bow_generator, bow_presets, star_generator, star_presets)
+                            bow_generator, bow_presets, star_generator, star_presets,
+                            gem_generator, gem_presets)
 from mesh_generator.shell_generator import MESHGEN_OT_add_shell  # noqa: E402
 from mesh_generator.skirt_generator import MESHGEN_OT_add_ruffle_skirt  # noqa: E402
 from mesh_generator.bow_generator import MESHGEN_OT_add_bow  # noqa: E402
 from mesh_generator.star_generator import MESHGEN_OT_add_star  # noqa: E402
+from mesh_generator.gem_generator import MESHGEN_OT_add_gem  # noqa: E402
 
 NEW_BUTTONS = [("meshgen.add_shell", "海螺/贝壳"), ("meshgen.add_ruffle_skirt", "褶边裙子"),
-               ("meshgen.add_bow", "蝴蝶结"), ("meshgen.add_star", "多角星")]
+               ("meshgen.add_bow", "蝴蝶结"), ("meshgen.add_star", "多角星"),
+               ("meshgen.add_gem", "宝石")]
 PRESET_TABLES = {shell_generator: presets.PRESETS, skirt_generator: skirt_presets.PRESETS,
-                 bow_generator: bow_presets.PRESETS, star_generator: star_presets.PRESETS}
+                 bow_generator: bow_presets.PRESETS, star_generator: star_presets.PRESETS,
+                 gem_generator: gem_presets.PRESETS}
 LOCKED_NOTE = "回到物体模式后才能调参数"
 
 Button = namedtuple("Button", "idname text params")
@@ -119,7 +123,8 @@ def as_in_mode(obj, mode):
     return SimpleNamespace(mode=mode, name=obj.name, type=obj.type,
                            meshgen_shell=obj.meshgen_shell, meshgen_skirt=obj.meshgen_skirt,
                            meshgen_frill=obj.meshgen_frill,
-                           meshgen_bow=obj.meshgen_bow, meshgen_star=obj.meshgen_star)
+                           meshgen_bow=obj.meshgen_bow, meshgen_star=obj.meshgen_star,
+                           meshgen_gem=obj.meshgen_gem)
 
 
 def validate(trace, label, valid_icons):
@@ -265,7 +270,8 @@ def main():
     # 蝴蝶结、多角星：控件少、无分支，只验控件与预设按钮对得上
     for mod, op_cls, preset_mod, label in (
             (bow_generator, MESHGEN_OT_add_bow, bow_presets, "蝴蝶结"),
-            (star_generator, MESHGEN_OT_add_star, star_presets, "多角星")):
+            (star_generator, MESHGEN_OT_add_star, star_presets, "多角星"),
+            (gem_generator, MESHGEN_OT_add_gem, gem_presets, "宝石")):
         table = [(meta['label'], op_cls.bl_idname, meta['params'])
                  for meta in preset_mod.PRESETS.values()]
         rna = operator_rna(op_cls.bl_idname)
@@ -286,6 +292,8 @@ def main():
     bow = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_star(points=6) == {'FINISHED'}
     star = bpy.context.view_layer.objects.active
+    assert bpy.ops.meshgen.add_gem(sides=8) == {'FINISHED'}
+    gem = bpy.context.view_layer.objects.active
     cube = bpy.data.objects["Cube"]
 
     check_sidebar("没有选中物体", None, valid_icons=valid_icons)
@@ -294,6 +302,7 @@ def main():
     check_sidebar("裙子", skirt, owner=skirt_generator, valid_icons=valid_icons)
     check_sidebar("蝴蝶结", bow, owner=bow_generator, valid_icons=valid_icons)
     check_sidebar("多角星", star, owner=star_generator, valid_icons=valid_icons)
+    check_sidebar("宝石", gem, owner=gem_generator, valid_icons=valid_icons)
     check_sidebar("海螺 · 编辑模式", as_in_mode(shell, 'EDIT'), owner=shell_generator, locked=True,
                   valid_icons=valid_icons)
     check_sidebar("裙子 · 雕刻模式", as_in_mode(skirt, 'SCULPT'), owner=skirt_generator, locked=True,
@@ -301,6 +310,8 @@ def main():
     check_sidebar("蝴蝶结 · 编辑模式", as_in_mode(bow, 'EDIT'), owner=bow_generator, locked=True,
                   valid_icons=valid_icons)
     check_sidebar("多角星 · 雕刻模式", as_in_mode(star, 'SCULPT'), owner=star_generator, locked=True,
+                  valid_icons=valid_icons)
+    check_sidebar("宝石 · 编辑模式", as_in_mode(gem, 'EDIT'), owner=gem_generator, locked=True,
                   valid_icons=valid_icons)
 
     print("== N 面板 · 边界褶边段 ==")
