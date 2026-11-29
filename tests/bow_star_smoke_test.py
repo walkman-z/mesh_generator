@@ -43,7 +43,7 @@ def check_mesh(name, verts, faces, params, count_fn):
         for i in f:
             assert 0 <= i < n, f"{name}: 面里出现越界索引 {i}"
         assert len(set(f)) == len(f), f"{name}: 面里有重复顶点 {f}"
-    thick = getattr(params, 'ribbon_thickness', 0.0)
+    thick = getattr(params, 'thickness', 0.0)
     eps = min(1e-9, thick * thick * 0.01) if thick else 1e-9
     bad = [f for f in faces if face_area(verts, f) < eps]
     assert not bad, f"{name}: 有 {len(bad)} 个退化面（零面积，阈值 {eps:.1e}）"
@@ -73,24 +73,29 @@ assert abs(max(xs) + min(xs)) < 0.02, f"蝴蝶结左右不对称：{min(xs):.3f}
 assert min(zs) < -0.3, f"垂带没有垂下去：z 最低只有 {min(zs):.3f}"
 print("  左右镜像对称、垂带在结下方 ✓")
 
-# 顶点估算必须随参数变（不是常数）：段数与截面细分都要计入
+# 顶点估算必须随参数变（不是常数）：周向段数与径向圈数都要计入
 p2 = bow_math.BowParams()
 p2.segments *= 2
 c1 = bow_math.count_vertices(p)
 c2 = bow_math.count_vertices(p2)
 assert c2 > c1 * 1.8, f"段数加倍后估算没跟上：{c1} -> {c2}"
 p3 = bow_math.BowParams()
-p3.tail_segments = 1
+p3.rings = 1
 c3 = bow_math.count_vertices(p3)
-assert c3 < c1, f"截面细分变小后估算没减少：{c1} -> {c3}"
-print(f"  顶点估算随参数变化：段数×2 → {c1}→{c2}；截面 1 段 → {c3} ✓")
+assert c3 < c1, f"径向圈数变少后估算没减少：{c1} -> {c3}"
+p4 = bow_math.BowParams()
+p4.tail_length = 0.0
+c4 = bow_math.count_vertices(p4)
+assert c4 < c1, f"关掉飘带后估算没减少：{c1} -> {c4}"
+print(f"  顶点估算随参数变化：段数×2 → {c1}→{c2}；径向 1 圈 → {c3}；无飘带 → {c4} ✓")
 
 # 极端参数不应崩、不产生退化面。
-# 注意 ribbon_thickness 不放到 0.001：那样截面厚度是宽度的 1/260，
-# 面积极小（虽然是合法几何，薄片），不适合用“面积>阈值”判退化。
-for kwargs in (dict(tail_length=0.0), dict(loop_spread=75.0), dict(loop_lift=-0.8),
-               dict(ribbon_thickness=0.01), dict(ribbon_round=1.0),
-               dict(loop_width=0.05), dict(segments=4), dict(tail_segments=1)):
+# 注意 thickness 不放到 0.001：那样布面极薄，面积极小
+# （虽然是合法几何，薄片），不适合用“面积>阈值”判退化。
+for kwargs in (dict(tail_length=0.0), dict(loop_spread=55.0), dict(loop_lift=-0.5),
+               dict(thickness=0.01), dict(crown=3.0), dict(loop_stand=70.0),
+               dict(loop_width=0.05), dict(segments=6), dict(rings=1),
+               dict(petal_top=0.3), dict(tail_notch=1.0)):
     pp = bow_math.BowParams()
     for k, v in kwargs.items():
         setattr(pp, k, v)
@@ -134,6 +139,44 @@ assert rs[-1] > 0.99, "外角半径不对"
 inner_r = min(r for r in rs if r > 0.05)
 assert abs(inner_r - 0.3) < 0.05, f"内角半径应约 0.3，实际 {inner_r:.3f}"
 print(f"  内外半径比生效：内角 {inner_r:.2f}、外角 {rs[-1]:.2f} ✓")
+
+# 【中心隆起】顶面中心要真的鼓起来，且鼓得对：中心 z = depth/2 + center_bulge
+spp = star_math.StarParams()
+spp.center_bulge = 0.4
+vv, _ = star_math.build_star(spp)
+zs = [c[2] for c in vv]
+want_top = spp.depth * 0.5 + spp.center_bulge
+assert abs(max(zs) - want_top) < 1e-6, f"中心隆起高度不对：{max(zs):.4f} != {want_top:.4f}"
+# 平顶时（bulge=0）最高点只是 depth/2
+spp0 = star_math.StarParams()
+spp0.center_bulge = 0.0
+vv0, _ = star_math.build_star(spp0)
+assert abs(max(c[2] for c in vv0) - spp0.depth * 0.5) < 1e-6, "平顶时不该有隆起"
+# 隆起越大，穹顶越鼓
+heights = []
+for b in (0.0, 0.2, 0.6, 1.2):
+    sp = star_math.StarParams()
+    sp.center_bulge = b
+    vv_b, _ = star_math.build_star(sp)
+    heights.append(max(c[2] for c in vv_b))
+assert heights == sorted(heights) and len(set(heights)) == 4, f"隆起单调性不对：{heights}"
+print(f"  中心隆起：平顶 {spp0.depth/2:.2f} → 0.4 时 {max(zs):.2f}，"
+      f"4 档单调递增；无退化面 ✓")
+
+# 隆起 + 各种倒角组合都不产生退化面/重复边（穹顶与倒角是两条独立路径）
+for bulge in (0.0, 0.15, 0.6):
+    for bevel in (0.0, 0.18, 0.5, 0.95):
+        for segs in (0, 1, 3):
+            for npts in (3, 5, 8, 12):
+                sp = star_math.StarParams()
+                sp.center_bulge = bulge
+                sp.bevel = bevel
+                sp.bevel_segments = segs
+                sp.points = npts
+                vv2, ff2 = star_math.build_star(sp)
+                check_mesh(f"多角星 bulge={bulge} b={bevel} s={segs} n={npts}",
+                           vv2, ff2, sp, star_math.count_vertices)
+print("  隆起 × 倒角 × 角数 共 144 组组合：顶点估算一致、无退化面、无重复边 ✓")
 
 print("== 生成器：算子与实时调参 ==")
 for o in list(bpy.data.objects):
@@ -184,8 +227,8 @@ for op_name, attr, name in (("meshgen.add_bow", "meshgen_bow", "蝴蝶结"),
 
 print("== 极端参数不崩（走完整算子路径）==")
 for op_name, kwargs in (
-    ("meshgen.add_bow", dict(segments=4, tail_segments=1, tail_length=0.0)),
-    ("meshgen.add_bow", dict(loop_spread=75.0, loop_lift=-0.8, ribbon_round=1.0)),
+    ("meshgen.add_bow", dict(segments=6, rings=1, tail_length=0.0)),
+    ("meshgen.add_bow", dict(loop_spread=55.0, loop_lift=-0.5, crown=3.0, loop_stand=70.0)),
     ("meshgen.add_star", dict(points=3, bevel=0.0, bevel_segments=0)),
     ("meshgen.add_star", dict(points=64, bevel=0.95, bevel_segments=8, point_lift=0.5)),
 ):

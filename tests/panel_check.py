@@ -282,7 +282,7 @@ def main():
     shell = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=12, body_rows=2) == {'FINISHED'}
     skirt = bpy.context.view_layer.objects.active
-    assert bpy.ops.meshgen.add_bow(segments=12, tail_segments=1) == {'FINISHED'}
+    assert bpy.ops.meshgen.add_bow(segments=12, rings=2) == {'FINISHED'}
     bow = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_star(points=6) == {'FINISHED'}
     star = bpy.context.view_layer.objects.active

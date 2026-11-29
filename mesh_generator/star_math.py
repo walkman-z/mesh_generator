@@ -19,7 +19,7 @@ class StarParams:
 
     __slots__ = (
         'points', 'outer_radius', 'inner_ratio', 'depth', 'bevel', 'bevel_segments',
-        'point_lift', 'twist',
+        'point_lift', 'center_bulge', 'twist',
         'scale',
     )
 
@@ -31,6 +31,7 @@ class StarParams:
         self.bevel = 0.18           # 倒角占厚度与半径的比例，0 = 无倒角
         self.bevel_segments = 2     # 倒角的圈数（1 = 一圈斜面，越大越圆）
         self.point_lift = 0.0       # 角尖额外抬高的量，0 = 平顶
+        self.center_bulge = 0.0     # 顶面中心隆起的高度；0 = 平顶
         self.twist = 0.0            # 整体绕 Z 旋转（度）
 
         self.scale = 1.0
@@ -53,9 +54,8 @@ def count_vertices(p):
 
     圈的构成与 build_star 的 plan 严格对应：
       无倒角            → 底下轮廓、顶上轮廓，共 2 圈
-      有倒角            → 底面轮廓 + 下倒角 segs 圈 + 上倒角 segs 圈 + 顶面轮廓
-                          （倒角吃掉全部厚度时没有中间竖直段；b<1 时多一圈）
-    再加顶面、底面两个中心点。
+      有倒角            → 底面轮廓 + 下倒角 segs 圈 + 上倒角 segs 圈（末圈即顶面轮廓）
+    底面再补 1 个中心点。顶面平顶时补 1 个中心点；中心隆起时多 4 圈穹顶 + 1 个顶点。
     """
     n = max(3, int(p.points))
     b = min(max(p.bevel, 0.0), 0.95)
@@ -65,7 +65,12 @@ def count_vertices(p):
     else:
         # 底面轮廓 + 下倒角 segs 圈 + 上倒角 segs 圈（末圈即顶面轮廓）
         rings = 2 * segs + 1
-    return 2 * n * rings + 2
+    total = 2 * n * rings + 1                      # 各圈顶点 + 底面中心点
+    if max(0.0, p.center_bulge) > 1e-9:
+        total += 2 * n * 3 + 1                     # 穹顶 3 圈 + 中心顶点
+    else:
+        total += 1                                 # 平顶中心点
+    return total
 
 
 def build_star(p):
@@ -130,20 +135,49 @@ def build_star(p):
             k2 = (k + 1) % m
             faces.append((a + k, a + k2, b_ + k2, b_ + k))
 
-    # 顶面与底面：各补一个中心点，扇形封住
+    # 顶面与底面：底面总是平的，补一个中心点扇形封住。
     bottom_ring = ring_offsets[0]
-    top_ring = ring_offsets[-1]
+    m = 2 * n
     cb = len(verts)
     verts.append((0.0, 0.0, -hz))
-    m = 2 * n
     for k in range(m):
         k2 = (k + 1) % m
         faces.append((cb, bottom_ring + k2, bottom_ring + k))     # 朝下
-    ct = len(verts)
-    verts.append((0.0, 0.0, hz))
-    for k in range(m):
-        k2 = (k + 1) % m
-        faces.append((ct, top_ring + k, top_ring + k2))           # 朝上
+
+    # 顶面：中心隆起时做成穹顶（几圈向心收缩 + 抬高），否则平顶扇形封口。
+    # 穹顶的高度按 cos 曲线从边缘 0 升到中心 bulge，收缩按 sin 曲线，
+    # 所以轮廓是圆润的半球感，而不是一个尖锥。
+    top_ring = ring_offsets[-1]
+    bulge = max(0.0, p.center_bulge)
+    if bulge <= 1e-9:
+        ct = len(verts)
+        verts.append((0.0, 0.0, hz))
+        for k in range(m):
+            k2 = (k + 1) % m
+            faces.append((ct, top_ring + k, top_ring + k2))       # 朝上
+    else:
+        # 穹顶分几圈收敛，但**最后一圈不能收到 0 半径**：那样所有顶点重合、
+        # 生成一堆零面积四边形。留最后一圈有半径，再用扇形封到中心点。
+        dome_segs = 4
+        prev = top_ring
+        for i in range(1, dome_segs):        # 注意是 dome_segs（少一圈）
+            t = i / dome_segs
+            shr = cos(t * pi * 0.5)          # 1 → 约 0.38，不到 0
+            lift = bulge * sin(t * pi * 0.5)
+            base = len(verts)
+            for k in range(m):
+                px, py = verts[top_ring + k][0], verts[top_ring + k][1]
+                verts.append((px * shr, py * shr, hz + lift))
+            for k in range(m):
+                k2 = (k + 1) % m
+                faces.append((prev + k, prev + k2, base + k2, base + k))
+            prev = base
+        # 最后一圈的顶点仍在半径上，扇形封到中心点
+        ct = len(verts)
+        verts.append((0.0, 0.0, hz + bulge))
+        for k in range(m):
+            k2 = (k + 1) % m
+            faces.append((ct, prev + k, prev + k2))
 
     if p.scale != 1.0:
         verts = [tuple(c * p.scale for c in v) for v in verts]

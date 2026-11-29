@@ -1,25 +1,22 @@
-"""蝴蝶结的数学层：缎带结（双环 + 中心结 + 两条垂带），不依赖 bpy，纯计算。
+"""蝴蝶结的数学层：二次元装饰蝴蝶结（扁平双环 + 中心结 + 两条短飘带），不依赖 bpy。
 
-结构（原点在中心结中心，X 向右、Y 向前、Z 向上）：
+常见于发饰、裙摆、领口、礼盒上的那种装饰结。结构：
 
-    ┌──────── 左环 ────────┐   ┌─────── 右环 ────────┐
-                 ╲        ╱   ╲        ╱
-                  ╲──[中心结]──╱
-                 ╱        ╲   ╱        ╲
-    └──────────────────────┘   └──────────────────────┘
-                    ╲  ╱   ╲  ╱          ← 两条垂带
+    ╱▔▔▔╲___╱▔▔▔╲
+   │     │◆│     │      ◆ = 中心结
+    ╲___╱   ╲___╱
+        ╲     ╱          ← 两条短飘带
+         ╲   ╱
 
-每一部分都是一条**带状曲面卷成筒**（缎带本身有宽度 t、有厚度）：
+每个环是一片**实心扁片**（不是空心筒）：
 
-- 环：沿一条闭合/半闭合的路径扫掠一个矩形截面。路径是一个“外扩再收回”的
-  椭圆弧，起点和终点都在中心结附近，所以环是从结里伸出去又回来的一个瓣。
-  环的截面沿路径扭转，让缎带平面始终垂直于路径、并朝外倾斜（bias）。
-- 垂带：沿一条向下弯的路径扫掠，末端可以剪成 V 形（燕尾）。
-- 中心结：一个压扁的圆角长方体包住两条环的根部。
+- 环的平面轮廓是一个“水滴/心形瓣”：从结的根部向外张开、远端饱满、
+  再收回到结的另一侧；外缘比内缘更圆。
+- 环有厚度，上下两面略微鼓起（厚度中心的 z 比边缘略高），像布料有体积。
+- 环面沿 X 方向向外、向上倾斜一点，做出两翼张开的立体感。
 
-截面用矩形 + 可选圆角：角点参数 ring_segments 控制圆角细分，0 就是纯矩形。
-
-坐标约定：环在 XY 平面内朝 ±X 伸开、略微朝 +Z 抬起；垂带朝 -Z 下垂。
+坐标：原点在中心结中心，X 向右、Y 向前、Z 向上。
+两个环朝 ±X 展开，环的“宽”沿 Y，“张角”是环面绕 Z 外旋的角度。
 """
 
 import math
@@ -39,10 +36,6 @@ def _cross(a, b):
             a[0] * b[1] - a[1] * b[0])
 
 
-def _dist(a, b):
-    return math.sqrt(sum((a[i] - b[i]) ** 2 for i in range(3)))
-
-
 def _add(a, b):
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
@@ -55,246 +48,267 @@ class BowParams:
     """蝴蝶结的参数（纯数据，属性名与算子属性一一对应）。"""
 
     __slots__ = (
-        'loop_length', 'loop_width', 'loop_spread', 'loop_lift', 'loop_twist',
-        'ribbon_width', 'ribbon_thickness', 'ribbon_round',
-        'tail_length', 'tail_width', 'tail_flare', 'tail_swallow', 'tail_curls',
+        'loop_length', 'loop_width', 'loop_spread', 'loop_round', 'loop_neck',
+        'loop_lift', 'loop_curl', 'loop_stand', 'petal_top',
+        'thickness', 'crown',
+        'tail_length', 'tail_width', 'tail_spread', 'tail_notch', 'tail_curl',
         'knot_width', 'knot_height', 'knot_depth',
-        'segments', 'tail_segments', 'scale',
+        'segments', 'rings',
+        'scale',
     )
 
     def __init__(self):
-        # --- 环 ---
-        self.loop_length = 1.0      # 环伸出中心结的长度
-        self.loop_width = 0.55      # 环在前后方向的张角（半宽）
-        self.loop_spread = 0.0      # 环整体向外张开的角度（度），0 = 贴平
-        self.loop_lift = 0.12       # 环末端向上抬起的量
-        self.loop_twist = 15.0      # 环截面绕路径的扭转（度），让缎带面朝外
+        # --- 环（扁平瓣）---
+        self.loop_length = 0.85     # 环向外伸出的长度
+        self.loop_width = 0.50      # 环在 Y 方向的最大半宽（瓣有多“胖”）
+        self.loop_spread = 12.0     # 环面绕 Z 向外张开的角度（度）
+        self.loop_round = 0.62      # 瓣的饱满度：1 = 很圆，0.3 = 细长
+        self.loop_neck = 0.30       # 环根部在结处的收窄（0 = 完全不收）
+        self.loop_lift = 0.16       # 环远端向上抬起的量
+        self.loop_curl = 0.22       # 环面的弧度：0 = 平坦，越大越像卷起的布
+        self.loop_stand = 18.0      # 环面立起的角度（度）：两翼向上翘的程度
+        self.petal_top = 0.78       # 瓣上侧相对下侧的宽度比；<1 时上缘更平
 
-        # --- 缎带 ---
-        self.ribbon_width = 0.26    # 缎带宽度（截面的一个边）
-        self.ribbon_thickness = 0.035   # 缎带厚度
-        self.ribbon_round = 0.3     # 截面圆角比例，0 = 纯矩形
+        # --- 布面 ---
+        self.thickness = 0.045      # 环的厚度
+        self.crown = 0.35           # 厚度方向鼓起：0 = 平板，1 = 很鼓
 
-        # --- 垂带 ---
-        self.tail_length = 0.9      # 垂带长度
-        self.tail_width = 0.24      # 垂带上端宽度
-        self.tail_flare = 1.4       # 下端宽度倍数
-        self.tail_swallow = 0.5     # 燕尾剪口深度（0 = 平口）
-        self.tail_curls = 25.0      # 末端向前卷起的角度（度）
+        # --- 飘带 ---
+        self.tail_length = 0.45     # 飘带长度；0 表示不做
+        self.tail_width = 0.26      # 飘带宽度
+        self.tail_spread = 26.0     # 两条飘带向外分开的角度（度）
+        self.tail_notch = 0.45      # 末端 V 形剪口深度（0 = 平口）
+        self.tail_curl = 0.18       # 飘带向前卷起的量
 
         # --- 中心结 ---
-        self.knot_width = 0.26      # 结的宽（沿 X）
-        self.knot_height = 0.3      # 结的高（沿 Z）
-        self.knot_depth = 0.24      # 结的厚（沿 Y）
+        self.knot_width = 0.20
+        self.knot_height = 0.24
+        self.knot_depth = 0.20
 
         # --- 细分 ---
-        self.segments = 48          # 每个环/垂带沿路径的段数；越大环越圆
-        self.tail_segments = 3      # 截面每边的圆角段数；3 已有圆角感
+        self.segments = 32          # 环轮廓沿周向的段数
+        self.rings = 4              # 瓣从根部到边缘的圈数（径向细分）
+
         self.scale = 1.0
 
 
-def _ribbon_ring(width, thickness, round_ratio, n):
-    """缎带截面：一圈矩形轮廓的 (右, 上) 偏移，右沿路径法向、上沿路径副法向。
+def _petal_outline(p, side, n_seg, n_ring):
+    """一个环的平面轮廓（参数坐标 a, b）。
 
-    按逆时针给点，n 是截面上每条边的段数（矩形 + 圆角）。返回 (u, v) 列表，
-    单位是长度。round_ratio=0 时就是 4 个角点。
+    二次元装饰蝴蝶结的瓣不是正圆，而是**上缘略平、下缘更圆**的水滴形：
+    上侧（+b）张得窄一些、靠外的地方收得早，下侧（-b）更饱满。
+    这样两个瓣合起来才像蝴蝶翅膀，而不是两个圆盘。
+
+        a = 0.5·(1 − cos θ)          0（结处）→ 1（最远）
+        b = sin θ · w(a) · side_fix  侧向宽度
+        side_fix：上侧（b>0）乘 petal_top，下侧乘 1
+
+    所有点 a >= 0，所以根部自然收成尖，不会绕成一圈。
     """
-    hw, ht = 0.5 * width, 0.5 * thickness
-    r = min(hw, ht) * min(max(round_ratio, 0.0), 1.0)
-    if r <= 1e-9:
-        return [(-hw, -ht), (hw, -ht), (hw, ht), (-hw, ht)]
-    if n < 2:
-        n = 2
-    pts = []
-    # 四个圆角的圆心与起始角，逆时针依次走过
-    corners = (
-        (hw - r, -ht + r, -pi / 2),      # 右下
-        (hw - r, ht - r, 0.0),           # 右上
-        (-hw + r, ht - r, pi / 2),       # 左上
-        (-hw + r, -ht + r, pi),          # 左下
-    )
-    for cx, cy, a0 in corners:
-        for k in range(n):
-            a = a0 + (pi / 2) * k / n
-            pts.append((cx + r * cos(a), cy + r * sin(a)))
-    return pts
+    rows = []
+    for ri in range(n_ring + 1):
+        t = ri / n_ring
+        row = []
+        for k in range(n_seg):
+            th = 2.0 * pi * k / n_seg
+            a = 0.5 * (1.0 - cos(th))
+            b = sin(th)
+            # 上侧压扁：让瓣的上缘更平
+            if b > 0.0:
+                b *= p.petal_top
+            # 宽度沿 a 的分布：用 loop_round 把最宽处推向远端
+            b *= (0.35 + 0.65 * (a ** p.loop_round))
+            row.append((a * t, b * t))
+        rows.append(row)
+    return rows
 
 
-def _sweep_path(verts, faces, path, side, up, section, closed_ring=False):
-    """沿 path 扫掠截面，生成带状曲面。
+def _ribbon_surface(p, verts, faces, rows, side, n_seg, n_ring):
+    """把参数网格 rows 变成有厚度的双层曲面（上下两面 + 外缘封口）。
 
-    path：(点, 参考右方向) 列表。side 与 up 是截面在两个方向上的长度。
-    section：_ribbon_ring 给出的 (u, v) 归一化轮廓（-0.5..0.5 范围）。
-    closed_ring=True 时首尾相接成筒，不封口；False 时两端各补一个封口面。
-
-    截面朝向：把参考方向**投影到垂直于切向的平面**再归一化，而不是直接用它。
-    这样朝向随路径连续变化，缎带不会在切向与参考方向接近平行时突然翻面
-    （那种地方直接取叉积会得到跳变的方向，带子被拧成一条线）。
+    厚度方向沿 Z，并按 crown 让中心略鼓（上下两面各自向外凸）。
     """
+    tw = radians(p.loop_spread)
     base = len(verts)
-    m = len(section)
-    n = len(path)
-    for k, (p, ref) in enumerate(path):
-        if k + 1 < n:
-            tang = _norm(tuple(path[k + 1][0][i] - p[i] for i in range(3)))
-        else:
-            tang = _norm(tuple(p[i] - path[k - 1][0][i] for i in range(3)))
-        d = ref[0] * tang[0] + ref[1] * tang[1] + ref[2] * tang[2]
-        proj = (ref[0] - d * tang[0], ref[1] - d * tang[1], ref[2] - d * tang[2])
-        r = _norm(proj)
-        if proj[0] * proj[0] + proj[1] * proj[1] + proj[2] * proj[2] < 1e-8:
-            # 参考方向与切向平行：任取一个垂直方向兜底（不会发生在正常参数下）
-            r = _norm(_cross(tang, (1.0, 0.0, 0.0)))
-            if abs(r[0]) > 0.99:
-                r = _norm(_cross(tang, (0.0, 1.0, 0.0)))
-        upv = _norm(_cross(tang, r))
-        for (u, v) in section:
-            verts.append(_add(p, _add(_mul(r, u * side), _mul(upv, v * up))))
-    last = n if closed_ring else n - 1
-    for k in range(last):
-        k2 = (k + 1) % n
-        for i in range(m):
-            i2 = (i + 1) % m
-            faces.append((base + k * m + i, base + k * m + i2,
-                          base + k2 * m + i2, base + k2 * m + i))
-    # 两端封口（筒状）：中间补一个中心点，扇形封住。
-    # 但如果路径首尾几乎重合（环的瓣首尾都收在结上），那一圈的半径本身
-    # 就很小时封口扇形的面积趋于 0，会得到零面积面——这种情况不封口，
-    # 让缎带首尾自然衔接即可。
-    if not closed_ring:
-        ends_coincide = _dist(path[0][0], path[-1][0]) < 1e-6
-        for end_k, flip in ((0, True), (n - 1, False)):
-            # 该端截面自身是否退化成一团（半径远小于缎带宽）
-            if ends_coincide:
-                continue
-            c = len(verts)
-            verts.append(path[end_k][0])
-            for i in range(m):
-                i2 = (i + 1) % m
-                a, b = base + end_k * m + i, base + end_k * m + i2
-                faces.append((c, b, a) if flip else (c, a, b))
-    return base
+    half_t = p.thickness * 0.5
+
+    # 先算所有参数点的三维位置（中面）
+    mid = []
+    for ri, row in enumerate(rows):
+        t = ri / n_ring
+        line = []
+        for (a, b) in row:
+            # a 沿 X 伸出、b 沿 Y 展开
+            x = side * a * p.loop_length
+            y = b * p.loop_width
+            # 环面向上翘：越靠外抬得越高（这是二次元蝴蝶结的“两翼”感）
+            z = p.loop_lift * (t ** 1.2)
+            # 环面弧度：外缘略向下卷
+            z -= p.loop_curl * (t ** 2) * 0.35
+            # 绕 Z 外张
+            xr = x * cos(tw) - y * sin(tw)
+            yr = x * sin(tw) + y * cos(tw)
+            # 绕 Y 轴把瓣“立起来”：以结为轴，外端向上抬、同时前后收一点，
+            # 让环面从水平变成斜向上张开的翼面。
+            rise = radians(p.loop_stand)
+            xr2 = xr * cos(rise)
+            z2 = z + xr * sin(rise)
+            line.append((xr2, yr, z2))
+        mid.append(line)
+
+    # 厚度：中心鼓、边缘薄
+    def half_at(t):
+        bulge = 1.0 + p.crown * (1.0 - t) * (1.0 - t)
+        return half_t * bulge
+
+    # 上表面
+    top_base = len(verts)
+    for ri, row in enumerate(mid):
+        t = ri / n_ring
+        h = half_at(t)
+        for (x, y, z) in row:
+            verts.append((x, y, z + h))
+    # 下表面
+    bot_base = len(verts)
+    for ri, row in enumerate(mid):
+        t = ri / n_ring
+        h = half_at(t)
+        for (x, y, z) in row:
+            verts.append((x, y, z - h))
+
+    m = n_seg
+    # 上下表面的面片（中间可能有退化的一圈，跳过零面积的）
+    for surf in (top_base, bot_base):
+        flip = (surf == bot_base)
+        for ri in range(n_ring):
+            for k in range(m):
+                k2 = (k + 1) % m
+                a0 = surf + ri * m + k
+                a1 = surf + ri * m + k2
+                b0 = surf + (ri + 1) * m + k
+                b1 = surf + (ri + 1) * m + k2
+                f = (a0, a1, b1, b0)
+                faces.append(f[::-1] if flip else f)
+    # 外缘封口：最外圈上下两面之间
+    outer = n_ring * m
+    for k in range(m):
+        k2 = (k + 1) % m
+        a0 = top_base + outer + k
+        a1 = top_base + outer + k2
+        b0 = bot_base + outer + k
+        b1 = bot_base + outer + k2
+        faces.append((a0, a1, b1, b0))
 
 
-def _loop_path(p, side_sign, segments):
-    """一条环的路径：从结的根部出发，绕一个完整的圈，再回到结的根部。
+def _tail_mesh(p, verts, faces, side, n_ring):
+    """一条飘带：有厚度的扁带，从结下方垂下、向外分开，末端可剪 V 口。
 
-    用**偏置的圆**：圆心在 (L/2, 0)，半径 L/2 + 一点，绕一整个 2π——
-    这样路径是一个闭合的环，在结附近与结相切。这正是缎带打出来的那种环。
-
-        θ = 2π·t
-        x = side · (L/2) · (1 + A·(1 + cos θ))   在 θ=π 处最远，θ=0 处贴结
-        y = W · sin θ                            绕一圈回到原点
-
-    A 控制环的偏心度：A=0 时是正圆，A>0 时远端被拉长成瓣形。
-    路径闭合（首尾同点），所以用 closed_ring=True 生成无封口的环筒。
+    带面朝前（法向沿 Y），宽度沿 X —— 正面看是完整一片带子，不是侧着的窄边。
+    side 决定向左还是向右分开。
     """
-    L = p.loop_length
-    W = p.loop_width
-    spread = radians(p.loop_spread)
-    tilt = radians(p.loop_twist)
-    pts = []
-    # 走 0..2π 一整圈，但把**两端收到结处**：用 (1−cos)/2 让首尾都归零，
-    # 中间饱满。这样瓣从结伸出去、绕一圈、再回到结，而不是一个飘在空中的整圆。
-    for k in range(segments + 1):
-        th = 2.0 * pi * k / segments
-        # 0 在两端（th=0, 2π）、1 在最远端（th=π）
-        far = 0.5 * (1.0 - cos(th))
-        lx = side_sign * L * (far ** 0.75)
-        # 前后张开：sin 在两端为 0、中间为 ±W → 瓣在中间最宽
-        lz = W * sin(th)
-        ly = p.loop_lift * (far ** 1.5) + 0.5 * p.ribbon_thickness
-        # 绕 X 轴倾斜（把瓣往前倒），再绕 Y 轴外张
-        wy = ly * cos(tilt) - lz * sin(tilt)
-        wz = ly * sin(tilt) + lz * cos(tilt)
-        wx = lx * cos(spread) + wz * sin(spread)
-        wz2 = -lx * sin(spread) + wz * cos(spread)
-        pts.append((wx, wy, wz2))
+    tw = radians(p.tail_spread) * side
+    half_t = p.thickness * 0.4
+    n_len = max(3, n_ring * 2)             # 沿长度方向的行数
+    rows = []
+    for ri in range(n_len + 1):
+        t = ri / n_len
+        z = -p.tail_length * t
+        y0 = p.tail_curl * (t ** 2)        # 向前卷起
+        w = p.tail_width * 0.5
+        # 末端 V 口：两条侧边向中缝收
+        notch = p.tail_notch * (t ** 3)
+        row = []
+        for k in range(2):
+            u = -1.0 if k == 0 else 1.0
+            x = u * w * (1.0 - notch * 0.55)
+            xr = x * cos(tw) - z * sin(tw) * 0.0
+            yr = x * sin(tw) + y0
+            row.append((xr, yr, z))
+        rows.append(row)
 
-    # 参考方向统一取 (0,0,1)：_sweep_path 会把它投影到垂直于切向的平面上，
-    # 于是缎带的宽度方向始终“尽量竖直”，带面朝外，且沿路径连续不翻转。
-    return [(pt, (0.0, 0.0, 1.0)) for pt in pts]
+    top, bot = [], []
+    for row in rows:
+        top.append([(x, y, z + half_t) for (x, y, z) in row])
+        bot.append([(x, y, z - half_t) for (x, y, z) in row])
+
+    def emit(rowsv, flip):
+        b = len(verts)
+        for row in rowsv:
+            verts.extend(row)
+        for ri in range(len(rowsv) - 1):
+            a0 = b + ri * 2
+            a1 = b + ri * 2 + 1
+            b0 = b + (ri + 1) * 2
+            b1 = b + (ri + 1) * 2 + 1
+            f = (a0, a1, b1, b0)
+            faces.append(f[::-1] if flip else f)
+        return b
+
+    tb = emit(top, False)
+    bb = emit(bot, True)
+    n = len(rows) - 1
+    for ri in range(n):
+        # 左侧边
+        faces.append((tb + ri * 2, tb + (ri + 1) * 2,
+                      bb + (ri + 1) * 2, bb + ri * 2))
+        # 右侧边
+        faces.append((tb + ri * 2 + 1, bb + ri * 2 + 1,
+                      bb + (ri + 1) * 2 + 1, tb + (ri + 1) * 2 + 1))
+    # 顶端封口 / 末端封口
+    faces.append((tb, bb, bb + 1, tb + 1))
+    e = n * 2
+    faces.append((tb + e, tb + e + 1, bb + e + 1, bb + e))
 
 
-def _tail_path(p, side_sign, segments):
-    """一条垂带的路径：从中心结下方垂下去，末端向前卷起。"""
-    pts = []
-    for k in range(segments + 1):
-        s = k / segments
-        x = side_sign * (0.06 + 0.22 * s)
-        z = -p.tail_length * s
-        # 末尾卷起
-        curl = radians(p.tail_curls) * max(0.0, s - 0.7) / 0.3
-        y = 0.35 * p.tail_length * s * s + 0.12 * sin(curl)
-        pts.append((x, y, z))
-    # 参考方向取 (1,0,0)：垂带的宽度沿 X 展开、带面朝前，像一条垂下来的扁带
-    return [(pt, (1.0, 0.0, 0.0)) for pt in pts]
-
-
-def _knot_box(p):
-    """中心结：一个圆角长方体。返回 (verts, faces)。"""
-    verts, faces = [], []
+def _knot_mesh(p, verts, faces):
+    """中心结：一个圆角长方体。"""
     hx, hy, hz = p.knot_width * 0.5, p.knot_depth * 0.5, p.knot_height * 0.5
-    # 8 个角点 + 6 个面，顺序保证法向朝外
-    corners = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
-               (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
-    verts.extend(corners)
+    base = len(verts)
+    verts.extend([(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
+                  (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)])
     faces.extend([
-        (0, 3, 2, 1),   # 底
-        (4, 5, 6, 7),   # 顶
-        (0, 1, 5, 4),   # 前
-        (1, 2, 6, 5),   # 右
-        (2, 3, 7, 6),   # 后
-        (3, 0, 4, 7),   # 左
+        (base + 0, base + 3, base + 2, base + 1),
+        (base + 4, base + 5, base + 6, base + 7),
+        (base + 0, base + 1, base + 5, base + 4),
+        (base + 1, base + 2, base + 6, base + 5),
+        (base + 2, base + 3, base + 7, base + 6),
+        (base + 3, base + 0, base + 4, base + 7),
     ])
-    return verts, faces
-
-
-def _section_count(p, n):
-    """截面轮廓的点数（_ribbon_ring 的输出长度），用于顶点数估算。"""
-    return len(_ribbon_ring(p.ribbon_width, p.ribbon_thickness, p.ribbon_round, n))
 
 
 def count_vertices(p):
     """build_bow 会生成的顶点数，用来在实时重建前拦住过高的细分。"""
-    seg = max(3, int(p.segments))
-    n = max(2, int(p.tail_segments))
-    m = _section_count(p, n)
-    # 环：开口瓣，seg+1 个路径点 × m。首尾都收在结上（间距 < 1e-6），
-    # 所以 _sweep_path 不封口，没有额外的中心点。
-    loop_part = (seg + 1) * m
-    # 垂带：seg+1 个路径点 × m + 两个封口中心（首尾不重合，正常封口）
-    tail_part = (seg + 1) * m + 2
-    return 2 * loop_part + 2 * tail_part + 8      # 两个环 + 两条垂带 + 中心结
+    n_seg = max(6, int(p.segments))
+    n_ring = max(1, int(p.rings))
+    # 每个环：上下两层 × (n_ring+1) 圈 × n_seg 点
+    loop_part = 2 * (n_ring + 1) * n_seg
+    total = 2 * loop_part
+    if p.tail_length > 1e-9:
+        # 两条飘带：各上下两层 × (n_len+1) 行 × 2 点，n_len = max(3, n_ring*2)
+        n_len = max(3, n_ring * 2)
+        total += 2 * 4 * (n_len + 1)
+    total += 8      # 中心结
+    return total
 
 
 def build_bow(p):
     """生成蝴蝶结，返回 (verts, faces)。
 
-    原点在中心结中心，Z 向上。环朝 ±X 伸开、垂带朝 -Z 下垂。
+    原点在中心结中心，Z 向上。环朝 ±X 展开，飘带朝 -Z 下垂。
     """
+    n_seg = max(6, int(p.segments))
+    n_ring = max(1, int(p.rings))
     verts, faces = [], []
-    section = _ribbon_ring(p.ribbon_width, p.ribbon_thickness, p.ribbon_round,
-                           max(2, int(p.tail_segments)))
-    seg = max(3, int(p.segments))
 
-    # 两个环（左右镜像）：路径首尾相接成闭合筒，不需要封口
     for side in (1.0, -1.0):
-        path = _loop_path(p, side, seg)
-        _sweep_path(verts, faces, path, p.ribbon_width, p.ribbon_thickness,
-                    section, closed_ring=False)
+        rows = _petal_outline(p, side, n_seg, n_ring)
+        _ribbon_surface(p, verts, faces, rows, side, n_seg, n_ring)
 
-    # 两条垂带：宽度从上端 tail_width 渐变到 tail_flare 倍
-    for side in (1.0, -1.0):
-        path = _tail_path(p, side, seg)
-        _sweep_path(verts, faces, path, p.tail_width, p.ribbon_thickness,
-                    section, closed_ring=False)
+    if p.tail_length > 1e-9:
+        for side in (1.0, -1.0):
+            _tail_mesh(p, verts, faces, side, n_ring)
 
-    # 中心结
-    kv, kf = _knot_box(p)
-    off = len(verts)
-    verts.extend(kv)
-    faces.extend(tuple(i + off for i in f) for f in kf)
+    _knot_mesh(p, verts, faces)
 
     if p.scale != 1.0:
         verts = [tuple(c * p.scale for c in v) for v in verts]

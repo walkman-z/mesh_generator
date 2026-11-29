@@ -46,6 +46,10 @@ def star_props(update=None):
         'point_lift': FloatProperty(
             name="角尖抬升", default=_D.point_lift, min=-1.0, soft_max=1.0,
             description="每个外角比内角额外抬起的高度；0 为平顶", **options),
+        'center_bulge': FloatProperty(
+            name="中心隆起", default=_D.center_bulge, min=0.0, soft_max=2.0,
+            description="顶面中心向上鼓起的量；0 为平顶。大于 0 时顶面做成圆润穹顶，"
+                        "像压出来的徽章或缎带结的鼓起", **options),
         'twist': FloatProperty(
             name="旋转 (°)", default=_D.twist, min=-180.0, max=180.0, **options),
         'scale': FloatProperty(
@@ -146,6 +150,7 @@ def draw_params(layout, s):
     if s.bevel > 0.0:
         layout.prop(s, "bevel_segments")
         layout.prop(s, "point_lift")
+    layout.prop(s, "center_bulge")
 
     layout.separator()
     row = layout.row(align=True)

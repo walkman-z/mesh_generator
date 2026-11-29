@@ -24,6 +24,6 @@ PRESETS = {
         'label': "立体徽章",
         'desc': "厚实、角尖抬起，像压制的金属徽章",
         'params': dict(points=5, inner_ratio=0.45, depth=0.4, bevel=0.45,
-                       bevel_segments=3, point_lift=0.18),
+                       bevel_segments=3, point_lift=0.18, center_bulge=0.22),
     },
 }
