@@ -134,8 +134,10 @@ def rebuild(obj, attr, param_class, build, count):
         mesh.from_pydata(verts, [], faces)
         mesh.validate()
         mesh.update()
+        # smooth_shade 是可选参数：蝴蝶结、多角星这类实体不定义它，默认平滑
+        smooth = getattr(settings, 'smooth_shade', True)
         for poly in mesh.polygons:
-            poly.use_smooth = settings.smooth_shade
+            poly.use_smooth = smooth
     except Exception as error:  # noqa: BLE001 - 任何失败都要显示在面板上，而不是让回调抛错
         settings.rebuild_error = str(error)
         return False
