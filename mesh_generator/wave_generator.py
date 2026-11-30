@@ -42,22 +42,19 @@ def wave_props(update=None):
             name="周期数（峰+谷）", default=_D.count, min=2, soft_max=200,
             description="波峰与波谷的**总数量**：填 4 就是 2 个峰 + 2 个谷。"
                         "奇数按偶数处理（半个周期接不上）", **options),
-        'peak_width': FloatProperty(
-            name="峰占宽", default=_D.peak_width, min=0.15, max=0.85,
-            description="已并入「饱满度」，保留此参数只为读得回旧记录", **options),
+        'mid_width': FloatProperty(
+            name="中段占比", default=_D.mid_width, min=0.05, max=0.95,
+            description="每个峰/谷中被缩放的那一段占多长；越大参与拉宽的点越多",
+            **options),
         'bulge': FloatProperty(
-            name="饱满度", default=_D.bulge, min=0.0, max=1.0,
-            description="峰与谷的中段在横向上被拉宽的程度：0 是标准正弦，"
-                        "越大褶片越宽越饱满、中间过渡越陡", **options),
+            name="饱满度", default=_D.bulge, min=0.1, soft_max=4.0,
+            description="峰/谷中段的点，以段中心为原点沿横向放大的倍数。"
+                        "1 = 标准正弦；越大中段越宽；超过约 1.7 时中段的点会"
+                        "越过本段起点，相邻峰互相探入", **options),
         'one_side': BoolProperty(
             name="单边褶", default=_D.one_side,
             description="关闭时向两侧对称摆（波峰在一侧、波谷在另一侧）；"
                         "打开时只朝一侧推", **options),
-        'arc_uniform': BoolProperty(
-            name="按弧长均分", default=_D.arc_uniform,
-            description="关闭（默认）时按水平距离等分：峰谷被拉宽后依然铺满点。"
-                        "打开后按曲线弧长等分，相邻点实际距离相等，但拉宽处会变稀",
-            **options),
         'flip': BoolProperty(
             name="反转方向", default=_D.flip,
             description="把推出的方向反过来", **options),
@@ -298,10 +295,11 @@ def apply_wave(obj, settings, bm=None):
             settings.wave_data = json.dumps(data)
 
     # 每个顶点的 (切向位移比例, 法向位移)
-    moves = wave_math.points_for(len(verts), params, closed, edge_length=edge_len)
+    moves = wave_math.points_for(len(verts), params, closed)
     for v, base, (dup, dnorm), tdir, ndir in zip(verts, points, moves, tangents,
                                                  normals_dirs):
-        # 原始位置 + 切向滑动 + 法向位移
+        # 原始位置 + 沿边滑动（饱满度让中段的点滑动，s 大时会越过段起点）
+        #          + 法向位移
         slide = dup * edge_len
         v.co = (base[0] + tdir[0] * slide + ndir[0] * dnorm,
                 base[1] + tdir[1] * slide + ndir[1] * dnorm,
@@ -474,11 +472,11 @@ def draw_params(layout, s):
     layout.prop(s, "amplitude")
     layout.prop(s, "count")
     layout.prop(s, "bulge")
+    layout.prop(s, "mid_width")
     layout.prop(s, "one_side")
     if s.one_side:
         layout.prop(s, "flip")
     layout.prop(s, "phase")
-    layout.prop(s, "arc_uniform")
 
 
 def register():

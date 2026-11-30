@@ -75,8 +75,9 @@ def draw_wave(layout, context, obj):
             except (AttributeError, ValueError):
                 pass
             info = wave_generator.wave_math.wave_info(settings, n_pts, closed)
-            layout.label(text="这条边上有 {} 个点，{} 峰 + {} 谷，每峰谷 {:.1f} 个点".format(
-                n_pts, info['cycles'], info['cycles'], info['per_peak']), icon='INFO')
+            layout.label(text="这条边上有 {} 个点，{} 峰 + {} 谷，每段 {:.1f} 个点".format(
+                n_pts, info['bumps'] // 2, info['bumps'] // 2, info['per_bump']),
+                icon='INFO')
             for note in info['notes']:
                 layout.label(text=note, icon='ERROR')
         if settings.rebuild_error:

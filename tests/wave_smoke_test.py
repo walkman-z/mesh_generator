@@ -78,26 +78,28 @@ def count_extrema(ys, threshold=0.3):
 
 print("== 数学层：波形与参数语义 ==")
 
-# 1) 周期数 = 峰 + 谷的总数
-for n_bumps in (2, 4, 6, 10):
+# 1) 周期数 = 峰 + 谷的总数。开链允许奇数：奇数时最后一段只铺一半到边界，
+#    所以严格局部极值会比段数少一个，这里按“段数”验证。
+for n_bumps in (2, 4, 5, 6, 7):
     p = wave_math.WaveParams()
     p.count = n_bumps
-    p.amplitude = 1.0
-    p.bulge = 0.0               # 线性插值时峰谷清晰可数
-    moves = wave_math.points_for(400, p, closed=False)
-    ys = [m[1] for m in moves]
-    peaks, valleys = count_extrema(ys)
-    assert peaks == n_bumps // 2 and valleys == n_bumps // 2, \
-        f"count={n_bumps} 应有 {n_bumps // 2} 峰 {n_bumps // 2} 谷，实际 {peaks}/{valleys}"
-print("  周期数 = 峰+谷总数：填 2/4/6/10 → 各 1/2/3/5 峰 + 同数谷 ✓")
+    assert wave_math.bump_count(p, closed=False) == n_bumps
+    # 偶数时峰谷各一半，能数出正确极值
+    if n_bumps % 2 == 0:
+        p.amplitude = 1.0
+        p.bulge = 1.0
+        ys = [m[1] for m in wave_math.points_for(400, p, closed=False)]
+        peaks, valleys = count_extrema(ys)
+        assert peaks == n_bumps // 2 and valleys == n_bumps // 2,             f"count={n_bumps} 应 {n_bumps//2}/{n_bumps//2} 峰谷，实际 {peaks}/{valleys}"
+print("  周期数=峰+谷总数；开链 2/4/5/6/7 都按原值生效 ✓")
 
-# 奇数按偶数处理
+# 环形强制偶数
 p = wave_math.WaveParams()
 p.count = 5
-info = wave_math.wave_info(p, 100, False)
-assert info['peaks'] == 4, f"奇数 5 应按 4 处理，实际 {info['peaks']}"
-assert info['notes'], "奇数应给出提示"
-print("  奇数周期数按偶数处理并提示 ✓")
+assert wave_math.bump_count(p, closed=True) == 4, "环形应强制偶数"
+assert wave_math.bump_count(p, closed=False) == 5, "开链应保留奇数"
+assert any("奇数" in n for n in wave_math.wave_info(p, 100, True)["notes"]), "应提示"
+print("  环形强制偶数并提示、开链保留奇数 ✓")
 
 # 2) 振幅：满幅
 p = wave_math.WaveParams()
@@ -123,52 +125,60 @@ print("  单边只朝一侧、反转可反向 ✓")
 
 # 3) 饱满度：峰谷中段被横向加宽（峰的跨度变大）
 def peak_span(bulge, n_bumps=2):
-    """测第一个峰在 x 方向上跨过 y>0.5 的宽度。"""
+    """第一个峰在**横向**上跨过 y>0.5 的宽度占整条边的比例。
+
+    必须按横向位置算：饱满度改变的是点的横向位置，参数上的分布不变。
+    """
     q = wave_math.WaveParams()
     q.count = n_bumps
     q.amplitude = 1.0
     q.bulge = bulge
-    moves = wave_math.points_for(600, q, closed=False)
-    # 取前半段（第一个峰）
-    half = moves[:len(moves) // 2]
-    ws = sum(1 for _, d in half if d > 0.5)
-    return ws / len(half)
+    N = 600
+    moves = wave_math.points_for(N, q, closed=False)
+    xs = [k / (N - 1) + moves[k][0] for k in range(N)]
+    ys = [moves[k][1] for k in range(N)]
+    # 第一个峰：横向 0..0.5 之间 y>0.5 的那些点的横向跨度
+    hits = [xs[k] for k in range(N) if ys[k] > 0.5 and xs[k] < 0.5]
+    return (max(hits) - min(hits)) if hits else 0.0
 
-spans = [peak_span(b) for b in (0.0, 0.5, 1.0)]
+# 饱满度越大，峰越宽；够大时中段的点会越过段起点（x 超出 0..1）
+spans = [peak_span(b) for b in (1.0, 1.8, 2.6)]
 assert spans[0] < spans[1] < spans[2], f"饱满度越大峰应越宽：{spans}"
-print(f"  饱满度 0/0.5/1：峰宽占比 {spans[0]:.2f}/{spans[1]:.2f}/{spans[2]:.2f} ✓")
+print(f"  饱满度 1.0/1.8/2.6：峰宽占比 {spans[0]:.2f}/{spans[1]:.2f}/{spans[2]:.2f} ✓")
 
-# 4) 默认按水平距离等分：顶点只做法向位移，不沿边滑动
+# 越界检查：饱满度大时切向位移应把点推到边上之外
+for b in (1.0, 2.5):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 1.0
+    q.bulge = b
+    mv = wave_math.points_for(240, q, closed=False)
+    xs = [k / 239 + mv[k][0] for k in range(240)]
+    if b == 1.0:
+        assert min(xs) > -0.01 and max(xs) < 1.01, f"饱满度 1.0 不该越界：{min(xs):.3f}..{max(xs):.3f}"
+    else:
+        assert min(xs) < -0.03 or max(xs) > 1.03,             f"饱满度 2.5 应把点推到边上之外：{min(xs):.3f}..{max(xs):.3f}"
+print("  饱满度 1.0 不越界、2.5 越过段起点（点伸到边上之外）✓")
+
+# 4) 饱满度 1.0 时切向位移应极小（不缩放就不滑动，只允许浮点误差）
 p = wave_math.WaveParams()
 p.count = 4
 p.amplitude = 0.6
-p.bulge = 0.8
-moves = wave_math.points_for(120, p, closed=False, edge_length=3.0)
-assert all(abs(m[0]) < 1e-12 for m in moves), "默认模式不该有切向位移"
-xs = [i / 119 for i in range(120)]
-print("  默认水平等分：切向位移全为 0（峰谷拉宽后依然铺满点）✓")
+p.bulge = 1.0
+moves = wave_math.points_for(120, p, closed=False)
+max_slide = max(abs(m[0]) for m in moves)
+assert max_slide < 1e-9, f"饱满度 1.0 不该有切向位移，实际最大 {max_slide:.2e}"
+print(f"  饱满度 1.0：切向位移 {max_slide:.1e}（标准正弦，点不动）✓")
 
-# 弧长均分是可选项：打开后相邻点实际距离相等
-p.arc_uniform = True
-moves_arc = wave_math.points_for(120, p, closed=False, edge_length=3.0)
-pts = [(m[0] * 3.0, m[1]) for m in moves_arc]
-ds = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
-ratio = max(ds) / min(ds) if min(ds) > 1e-9 else 999
-assert ratio > 1.0, "弧长均分应产生切向位移"
-assert all(abs(m[0]) > 1e-9 for m in moves_arc[1:-1]), "弧长均分应有切向滑动"
-print(f"  可选弧长均分：有切向滑动，间距比 {ratio:.2f}")
-p.arc_uniform = False
-
-# 5) 相位偏移：波形整体平移，首尾仍对齐
+# 5) 相位偏移：波形整体平移
 p = wave_math.WaveParams()
 p.count = 4
 p.amplitude = 1.0
-p.bulge = 0.3
+p.bulge = 1.0
 base = [d for _, d in wave_math.points_for(200, p, closed=False)]
 p.phase = 90.0
 shifted = [d for _, d in wave_math.points_for(200, p, closed=False)]
 assert base != shifted, "改相位后波形应平移"
-assert abs(shifted[0] - base[0]) > 1e-6, "相位应改变起点"
 print("  相位偏移生效 ✓")
 
 print("== 生成器：直线边 ==")
@@ -180,8 +190,7 @@ select_lower(o)
 upper_before = [tuple(v.co) for v in bmesh.from_edit_mesh(o.data).verts
                 if v.co.z > 1e-6]
 
-assert bpy.ops.meshgen.wave_edges(amplitude=0.3, count=4, peak_width=0.5,
-                                  bulge=0.55) == {'FINISHED'}
+assert bpy.ops.meshgen.wave_edges(amplitude=0.3, count=4, bulge=1.0) == {'FINISHED'}
 s = o.meshgen_wave
 assert s.is_generated and s.rebuild_error == "", s.rebuild_error
 data = json.loads(s.wave_data)
@@ -256,7 +265,7 @@ for e in bm.edges:
     e.select = (e.verts[0].co.z < 0.5 and e.verts[1].co.z < 0.5)
 bmesh.update_edit_mesh(cyl.data)
 
-assert bpy.ops.meshgen.wave_edges(amplitude=0.12, count=8, bulge=0.6) == {'FINISHED'}
+assert bpy.ops.meshgen.wave_edges(amplitude=0.12, count=8, bulge=1.0) == {'FINISHED'}
 s2 = cyl.meshgen_wave
 assert s2.rebuild_error == "", s2.rebuild_error
 assert json.loads(s2.wave_data)["closed"] is True
