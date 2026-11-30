@@ -60,6 +60,23 @@ def wave_props(update=None):
             description="把推出的方向反过来", **options),
         'phase': FloatProperty(
             name="相位 (°)", default=_D.phase, min=-360.0, max=360.0, **options),
+
+        # --- 渐变（从边的一端到另一端，起点固定 1 倍、终点是这里填的倍数）---
+        'width_end': FloatProperty(
+            name="段宽终点倍数", default=_D.width_end, min=0.05, soft_max=8.0,
+            description="末端的波宽是起点的几倍。1 = 不渐变；> 1 时越往后波越宽",
+            **options),
+        'amp_end': FloatProperty(
+            name="振幅终点倍数", default=_D.amp_end, min=0.0, soft_max=8.0,
+            description="末端的振幅是起点的几倍。1 = 不渐变；0 = 末端完全平",
+            **options),
+        'count_end': FloatProperty(
+            name="点密度终点倍数", default=_D.count_end, min=0.1, soft_max=8.0,
+            description="末端的落点密度是起点的几倍。1 = 不渐变；> 1 时越往后点越密",
+            **options),
+        'reverse_gradient': BoolProperty(
+            name="反转渐变方向", default=_D.reverse_gradient,
+            description="把渐变方向反过来（从大变小）", **options),
     }
 
 
@@ -477,6 +494,14 @@ def draw_params(layout, s):
     if s.one_side:
         layout.prop(s, "flip")
     layout.prop(s, "phase")
+
+    layout.separator()
+    layout.label(text="渐变（起点 → 终点）", icon='IPO_LINEAR')
+    row = layout.row(align=True)
+    row.prop(s, "width_end")
+    row.prop(s, "amp_end")
+    row.prop(s, "count_end")
+    layout.prop(s, "reverse_gradient")
 
 
 def register():

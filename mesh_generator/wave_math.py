@@ -27,12 +27,13 @@ class WaveParams:
     __slots__ = (
         'amplitude', 'count', 'bulge', 'mid_width',
         'one_side', 'flip', 'phase',
+        'width_end', 'amp_end', 'count_end', 'reverse_gradient',
     )
 
     def __init__(self):
         self.amplitude = 0.15
-        # 峰 + 谷的总数：4 = 2 峰 + 2 谷
-        self.count = 24
+        # 峰 + 谷的总数：2 = 1 峰 + 1 谷（默认）
+        self.count = 2
         # 饱满度：中段点绕段中心的横向缩放倍数。
         # 1.0 = 不动；越大中段越宽；> 1 时中段会伸出本段起点。
         self.bulge = 1.0
@@ -41,6 +42,14 @@ class WaveParams:
         self.one_side = False
         self.flip = False
         self.phase = 0.0
+
+        # --- 渐变（从边的一端到另一端）---
+        # 三个“终点倍数”：起点的值固定为 1，终点的值由这里给。
+        # 都填 1.0 表示不渐变。reverse_gradient 把方向反过来。
+        self.width_end = 1.0     # 段宽倍数的终点值（>1 时末端段更宽）
+        self.amp_end = 1.0       # 振幅倍数的终点值（>1 时末端波更高）
+        self.count_end = 1.0     # 点数密度的终点值（>1 时末端分到更多点）
+        self.reverse_gradient = False
 
 
 def bump_count(params, closed):
@@ -54,18 +63,62 @@ def bump_count(params, closed):
     return max(2, n)
 
 
-def segment_positions(n_bumps, closed):
-    """每一段的中心位置（0..1）与半宽。
+def _warp(t, end):
+    """把 [0,1] 上的均匀位置按渐变重映射。
 
-    段在整条边上均匀排列：第 k 段的中心 = (k + 0.5) / n_bumps。
+    end = 1 时原样返回；end > 1 时 t 小的部分被压缩（起点那侧变窄）。
+    用幂函数实现：t^p，其中 p = log(end)/log(2)... 不直观，改用更稳的形式：
+        t' = t^(1/end)   —— end>1 时 t' 在 t 小时更小 → 起点侧段更窄
+    这样起点固定为 1 倍、终点为 end 倍，且单调。
     """
-    half = 0.5 / n_bumps
-    centers = [(k + 0.5) / n_bumps for k in range(n_bumps)]
-    return centers, half
+    if abs(end - 1.0) < 1e-9 or end <= 0.0:
+        return t
+    return t ** (1.0 / end)
 
 
-def transform(u, params, n_bumps):
-    """u 是横向位置，n_bumps 是实际段数（由调用方按闭/开链决定）。"""
+def segment_bounds(params, n_bumps):
+    """每段的 [起点, 终点]（0..1），按两项渐变分配宽度。
+
+    两个因素相乘得到每段的**点密度**权重（段越窄 → 同样的点数铺得越密）：
+    - width_end：末端波更宽 → 该段的横向范围更大；
+    - count_end：末端点更密 → 该段的横向范围更小（同样点数挤在更窄的跨度里）。
+
+    所以横向跨度 ∝ width_end / count_end。起点都按 1 倍算，末端按各自倍数。
+    """
+    rev = params.reverse_gradient
+    w_end = max(0.05, params.width_end)
+    c_end = max(0.05, params.count_end)
+    weights = []
+    for k in range(n_bumps):
+        # 用段的**起点**位置算权重，这样第一段正好 1 倍、最后一段正好 end 倍
+        t = k / max(1, n_bumps - 1) if n_bumps > 1 else 0.0
+        if rev:
+            t = 1.0 - t
+        # 宽度按 width_end 增长、同时被 count_end（密度）反向压缩
+        w = (w_end ** t) / (c_end ** t)
+        weights.append(w)
+    total = sum(weights) or 1.0
+    bounds, acc = [], 0.0
+    for w in weights:
+        span = w / total
+        bounds.append((acc, acc + span))
+        acc += span
+    return bounds
+
+
+def _grade(t, end, reverse):
+    """渐变倍数：t=0 时为 1，t=1 时为 end（reverse 时反过来）。"""
+    if abs(end - 1.0) < 1e-9:
+        return 1.0
+    x = (1.0 - t) if reverse else t
+    return 1.0 + (end - 1.0) * x
+
+
+def transform(u, params, n_bumps, bounds=None, local=None):
+    """u 是横向位置，n_bumps 是实际段数（由调用方按闭/开链决定）。
+
+    bounds/local 可由调用方直接给出（段宽渐变时段的边界不再等分）。
+    """
     """把一个点的横向位置 u（0..1）变换到缩放后的位置。
 
     返回 (u_new, y)：
@@ -76,9 +129,18 @@ def transform(u, params, n_bumps):
     s = max(0.0, params.bulge)
 
     # 定位到段
-    seg = int(u * n_bumps)
-    seg = min(seg, n_bumps - 1)
-    local = u * n_bumps - seg          # 段内位置 0..1
+    if bounds is None:
+        seg = int(u * n_bumps)
+        seg = min(seg, n_bumps - 1)
+        local = u * n_bumps - seg      # 段内位置 0..1
+        a = seg / n_bumps
+        span = 1.0 / n_bumps
+    else:
+        a, b = bounds
+        span = b - a
+        # seg 由调用方用 bounds 索引决定；这里只用来判断峰/谷
+        seg = next(i for i, (x, y) in enumerate(segment_bounds(params, n_bumps))
+                   if x <= u < y or i == n_bumps - 1)
 
     # 中段 [c-half_m, c+half_m]，其余是过渡
     half_m = mw * 0.5
@@ -101,7 +163,7 @@ def transform(u, params, n_bumps):
             t = (local - hi) / (1.0 - hi) if hi < 1.0 - 1e-9 else 0.0
             new_local = outer_hi + t * (1.0 - outer_hi)
 
-    u_new = (seg + new_local) / n_bumps
+    u_new = a + new_local * span
     # 段内相位：峰段用 0..1 的半正弦，谷段取负
     y = sin(pi * local)
     if seg % 2:
@@ -120,21 +182,49 @@ def _apply_mode(y, params):
 def points_for(n_points, params, closed):
     """给一排 n 个顶点算出 (切向位移比例, 法向位移)。
 
-    - 切向位移比例：顶点要沿边滑动的距离（占整条边长度的比例）。
-      中段被缩放时点会滑动，s>1 时甚至滑过本段起点。
+    做法：
+    1. **段宽**按 width_end 渐变分配（一端窄、一端宽）；
+    2. 每个顶点按 u0 找到它落在哪一段、段内比例多少；
+    3. 段内做中段缩放（饱满度）得到新的横向位置；
+    4. **振幅**按 amp_end 渐变（该点所在位置的振幅倍数）；
+    5. **点数**按 count_end 渐变：在对点数密度高的那一端，把段内的
+       参数分布也拉伸（等价于让那端分到更多顶点）。
+
+    - 切向位移比例：顶点沿边要滑动的距离（占整条边长度的比例）。
     - 法向位移：沿边法向推出去的距离（已乘振幅）。
     """
     if n_points <= 0:
         return []
     nb = bump_count(params, closed)
     amps = params.amplitude
+    bounds = segment_bounds(params, nb)
+    rev = params.reverse_gradient
+
     out = []
     for k in range(n_points):
         u0 = (k / n_points) if closed else (
             k / (n_points - 1) if n_points > 1 else 0.0)
-        u_src = (u0 + params.phase / 360.0) % 1.0
-        u_new, y = transform(u_src, params, nb)
-        out.append((u_new - u_src, _apply_mode(y, params) * amps))
+        u = (u0 + params.phase / 360.0) % 1.0
+
+        # 落在第几段、段内比例
+        seg = 0
+        for i, (a, b) in enumerate(bounds):
+            if a <= u < b or i == nb - 1:
+                seg = i
+                break
+        a, b = bounds[seg]
+        span = b - a
+        local = (u - a) / span if span > 1e-12 else 0.0
+        local = min(max(local, 0.0), 1.0)
+
+        seg_t = seg / max(1, nb - 1) if nb > 1 else 0.0
+
+        # 段内中段缩放（饱满度）
+        u_new, y = transform(u, params, nb, bounds=(a, b), local=local)
+
+        # 振幅渐变（同样用段起点位置）
+        amp_scale = _grade(seg_t, params.amp_end, rev)
+        out.append((u_new - u, _apply_mode(y, params) * amps * amp_scale))
     return out
 
 

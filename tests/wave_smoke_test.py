@@ -181,6 +181,56 @@ shifted = [d for _, d in wave_math.points_for(200, p, closed=False)]
 assert base != shifted, "改相位后波形应平移"
 print("  相位偏移生效 ✓")
 
+# 6) 渐变：三项独立、方向可反转、默认不渐变
+
+def _peak_per_seg(kw, nb=6, N=300):
+    q = wave_math.WaveParams()
+    q.count = nb
+    q.amplitude = 1.0
+    for k, v in kw.items():
+        setattr(q, k, v)
+    ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
+    per = N // nb
+    return [max(abs(y) for y in ys[i * per:(i + 1) * per]) for i in range(nb)]
+
+# 默认：三项终点倍数都是 1，逐段振幅应相同
+peaks = _peak_per_seg({})
+assert max(peaks) - min(peaks) < 0.02, f"默认应不渐变：{peaks}"
+print(f"  默认不渐变：逐段振幅 {peaks[0]:.2f}..{peaks[-1]:.2f} ✓")
+
+# 振幅渐变 3x：末段应约等于首段的 3 倍
+peaks = _peak_per_seg({"amp_end": 3.0})
+ratio = peaks[-1] / peaks[0]
+assert abs(ratio - 3.0) < 0.1, f"振幅渐变应 3 倍，实际 {ratio:.2f}"
+print(f"  振幅渐变 3x：末/首 = {ratio:.2f} ✓")
+
+# 段宽渐变 3x：末段宽度应约等于首段的 3 倍
+q = wave_math.WaveParams()
+q.count = 6
+q.width_end = 3.0
+spans = [b - a for a, b in wave_math.segment_bounds(q, 6)]
+r = spans[-1] / spans[0]
+assert abs(r - 3.0) < 0.1, f"段宽渐变应 3 倍，实际 {r:.2f}"
+print(f"  段宽渐变 3x：末/首 = {r:.2f} ✓")
+
+# 反转：振幅应该从大到小
+peaks = _peak_per_seg({"amp_end": 3.0, "reverse_gradient": True})
+assert peaks[0] > peaks[-1], f"反转后应从大到小：{peaks[0]:.2f}..{peaks[-1]:.2f}"
+print(f"  反转方向：{peaks[0]:.2f} → {peaks[-1]:.2f}（从大到小）✓")
+
+# 点密度渐变：末端的段更窄，于是同样的顶点数铺在更窄的跨度里 → 更密
+q = wave_math.WaveParams()
+q.count = 6
+q.count_end = 3.0
+spans = [b - a for a, b in wave_math.segment_bounds(q, 6)]
+r = spans[-1] / spans[0]
+assert abs(r - 1.0 / 3.0) < 0.02, f"密度 3x 时段宽比应约 1/3，实际 {r:.3f}"
+print(f"  点密度渐变 3x：末段宽度是首段的 {r:.2f}（点因此更密）✓")
+
+# 周期数默认值 = 2
+assert wave_math.WaveParams().count == 2, "周期数默认应为 2"
+print("  周期数默认值 = 2 ✓")
+
 print("== 生成器：直线边 ==")
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o, do_unlink=True)
