@@ -14,7 +14,7 @@ from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
 from . import (bow_generator, frill_generator, frill_presets, gem_generator, live,
-               shell_generator, skirt_generator, star_generator)
+               shell_generator, skirt_generator, star_generator, wave_generator)
 from .frill_generator import FrillParams as _FrillParams
 
 _MODULES = (shell_generator, skirt_generator, bow_generator, star_generator,
@@ -44,6 +44,48 @@ def draw_new(layout):
     row.operator("meshgen.add_bow", text="蝴蝶结", icon='ADD')
     row.operator("meshgen.add_star", text="多角星", icon='ADD')
     row.operator("meshgen.add_gem", text="宝石", icon='ADD')
+
+
+def draw_wave(layout, context, obj):
+    """波浪化一段：选中一排边，把那些点推成正弦波浪（不新增几何）。"""
+    layout.separator()
+    layout.label(text="波浪化边", icon='RNDCURVE')
+
+    if context.mode != 'EDIT_MESH':
+        layout.label(text="编辑模式下选中一排边（或 Alt+点击选中一整圈），再点波浪化",
+                     icon='INFO')
+        return
+
+    settings = obj.meshgen_wave if obj is not None and obj.type == 'MESH' else None
+    if settings is not None and settings.is_generated:
+        # 已有关联：显示参数与固定/清除
+        body = layout.column()
+        wave_generator.draw_params(body, settings)
+        n_pts = 0
+        try:
+            n_pts = len(json.loads(settings.wave_data).get("coords", []))
+        except (AttributeError, ValueError):
+            pass
+        n_loop = n_pts or 0
+        if n_pts:
+            closed = True
+            try:
+                closed = bool(json.loads(settings.wave_data).get("closed", True))
+            except (AttributeError, ValueError):
+                pass
+            info = wave_generator.wave_math.wave_info(
+                settings, n_pts, closed)
+            layout.label(text="这条边上有 {} 个点，每周期 {:.1f} 个点（{} 个波）".format(
+                n_pts, info['per_cycle'], info['count']), icon='INFO')
+            for note in info['notes']:
+                layout.label(text=note, icon='ERROR')
+        if settings.rebuild_error:
+            layout.label(text=settings.rebuild_error, icon='ERROR')
+        row = layout.row(align=True)
+        row.operator("meshgen.wave_fix", text="固定形状", icon='CHECKMARK')
+        row.operator("meshgen.wave_clear", text="恢复原始", icon='LOOP_BACK')
+    else:
+        layout.operator("meshgen.wave_edges", text="把选中的边波浪化", icon='ADD')
 
 
 def draw_frill(layout, context, obj):
@@ -122,6 +164,7 @@ class VIEW3D_PT_mesh_generator(Panel):
             layout.label(text="选中的物体不是本插件生成的", icon='INFO')
 
         draw_frill(layout, context, obj)
+        draw_wave(layout, context, obj)
 
 
 def apply_frill_preset(obj, key):

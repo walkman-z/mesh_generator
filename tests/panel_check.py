@@ -314,9 +314,47 @@ def main():
     check_sidebar("宝石 · 编辑模式", as_in_mode(gem, 'EDIT'), owner=gem_generator, locked=True,
                   valid_icons=valid_icons)
 
+    print("== N 面板 · 波浪化段 ==")
+    # 物体模式：只有提示
+    trace = draw_sidebar(shell, mode='OBJECT')
+    hint = [t for t in trace.labels() if "编辑模式下选中一排边" in t]
+    assert hint, f"物体模式应提示去编辑模式: {trace.labels()}"
+    assert not trace.operators("meshgen.wave_edges"), "物体模式不该有波浪按钮"
+    print("  N 面板 [波浪 · 物体模式] OK  只有提示")
+
+    # 编辑模式、无关联：显示生成按钮
+    trace = draw_sidebar(shell, mode='EDIT_MESH')
+    assert trace.operators("meshgen.wave_edges"), "编辑模式应有波浪化按钮"
+    print("  N 面板 [波浪 · 编辑模式 · 无关联] OK  有生成按钮")
+
+    # 有关联：显示参数 + 固定/恢复
+    import json as _json2
+    cube.meshgen_wave.is_generated = True
+    cube.meshgen_wave.wave_data = _json2.dumps(
+        {"coords": [[0, 0, 0]] * 12, "order": list(range(12)), "closed": False,
+         "total": 24, "dirs": [[0, 1, 0]] * 12})
+    try:
+        trace = draw_sidebar(cube, mode='EDIT_MESH')
+        validate(trace, "普通网格 · 编辑模式 · 波浪", valid_icons)
+        assert trace.operators("meshgen.wave_fix"), "应有关联中的固定按钮"
+        assert trace.operators("meshgen.wave_clear"), "应有恢复原始按钮"
+        legal = {p.identifier for p in cube.meshgen_wave.bl_rna.properties} - {"rna_type", "name"}
+        props = set(trace.props())
+        assert props <= legal, f"波浪参数引用了不存在的属性: {sorted(props - legal)}"
+        # 单边模式才显示反转
+        assert "flip" not in props, "对称模式下不该显示反转"
+        cube.meshgen_wave.one_side = True
+        trace2 = draw_sidebar(cube, mode='EDIT_MESH')
+        assert "flip" in set(trace2.props()), "单边模式下应显示反转"
+        print(f"  N 面板 [波浪 · 有关联] OK  参数 {len(props)} 项，单边时显示反转")
+    finally:
+        cube.meshgen_wave.is_generated = False
+        cube.meshgen_wave.wave_data = ""
+        cube.meshgen_wave.one_side = False
+
     print("== N 面板 · 边界褶边段 ==")
     import json
-    from mesh_generator import frill_generator, frill_presets
+    from mesh_generator import frill_generator, frill_presets, wave_generator
     LOOP_DATA_8 = json.dumps({"indices": list(range(1, 9)), "points": [[0, 0, 0]] * 8})
     FRILL_HINT = "编辑模式下选中一段连续的边（Alt+点击可选一整圈），再点生成"
     EDIT_HINT = "这个物体上还没有关联中的褶边"
