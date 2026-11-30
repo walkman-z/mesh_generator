@@ -39,20 +39,25 @@ def wave_props(update=None):
             name="振幅", default=_D.amplitude, min=0.0, soft_max=2.0,
             description="波峰到波谷的位移量（绝对长度，Blender 单位）", **options),
         'count': IntProperty(
-            name="周期数", default=_D.count, min=1, soft_max=200,
-            description="选中的这条边上有几个波；必须是整数，环形边首尾才能接上",
-            **options),
+            name="周期数（峰+谷）", default=_D.count, min=2, soft_max=200,
+            description="波峰与波谷的**总数量**：填 4 就是 2 个峰 + 2 个谷。"
+                        "奇数按偶数处理（半个周期接不上）", **options),
         'peak_width': FloatProperty(
-            name="褶顶占宽", default=_D.peak_width, min=0.15, max=0.85,
-            description="褶顶占一个周期的比例：0.5 是等宽正弦，越大褶顶越宽、褶谷越窄",
-            **options),
-        'smooth': FloatProperty(
-            name="波形饱满度", default=_D.smooth, min=0.0, max=1.0,
-            description="越大褶片越宽、峰谷之间越陡；越小越接近柔和正弦", **options),
+            name="峰占宽", default=_D.peak_width, min=0.15, max=0.85,
+            description="已并入「饱满度」，保留此参数只为读得回旧记录", **options),
+        'bulge': FloatProperty(
+            name="饱满度", default=_D.bulge, min=0.0, max=1.0,
+            description="峰与谷的中段在横向上被拉宽的程度：0 是标准正弦，"
+                        "越大褶片越宽越饱满、中间过渡越陡", **options),
         'one_side': BoolProperty(
             name="单边褶", default=_D.one_side,
             description="关闭时向两侧对称摆（波峰在一侧、波谷在另一侧）；"
                         "打开时只朝一侧推", **options),
+        'arc_uniform': BoolProperty(
+            name="按弧长均分", default=_D.arc_uniform,
+            description="关闭（默认）时按水平距离等分：峰谷被拉宽后依然铺满点。"
+                        "打开后按曲线弧长等分，相邻点实际距离相等，但拉宽处会变稀",
+            **options),
         'flip': BoolProperty(
             name="反转方向", default=_D.flip,
             description="把推出的方向反过来", **options),
@@ -197,6 +202,35 @@ def push_directions(points, normals, closed):
     return dirs
 
 
+def chain_tangents(points, closed):
+    """每个点沿链方向的单位切向（相邻点差分）。"""
+    n = len(points)
+    out = []
+    for j in range(n):
+        if closed:
+            prev_p, next_p = points[j - 1], points[(j + 1) % n]
+        else:
+            prev_p = points[j - 1] if j > 0 else points[j]
+            next_p = points[j + 1] if j < n - 1 else points[j]
+        out.append(_norm(tuple(next_p[k] - prev_p[k] for k in range(3))))
+    return out
+
+
+def total_length(points, closed):
+    """这条链的总长度。"""
+    n = len(points)
+    if n < 2:
+        return 1.0
+    last = n if closed else n - 1
+    return sum(math.dist(points[j], points[(j + 1) % n]) for j in range(last)) or 1.0
+
+
+def saved_edge_len(data, points):
+    """记录里的边长；旧记录没有就现算。"""
+    v = data.get("edge_len")
+    return v if v else total_length(points, data.get("closed", True))
+
+
 def apply_wave(obj, settings, bm=None):
     """按参数重推一次：先恢复原始坐标，再按当前参数推。返回 (ok, 提示)。"""
     try:
@@ -246,23 +280,32 @@ def apply_wave(obj, settings, bm=None):
     points = [tuple(c) for c in coords]
     # 位移方向：第一次算好后**存进记录**。之后每次重推都直接用存的方向，
     # 保证无论回调被触发几次，结果都是同一个（幂等），不会越推越歪。
-    saved_dirs = data.get("dirs")
-    if saved_dirs and len(saved_dirs) == len(verts):
-        dirs = [tuple(d) for d in saved_dirs]
+    saved = data.get("frames")
+    if saved and len(saved) == len(verts):
+        normals_dirs = [tuple(f["n"]) for f in saved]
+        tangents = [tuple(f["t"]) for f in saved]
+        edge_len = float(saved_edge_len(data, points))
     else:
-        normals = [[tuple(f.normal) for f in v.link_faces] or [(0.0, 0.0, 1.0)]
-                   for v in verts]
-        dirs = push_directions(points, normals, closed)
-        data["dirs"] = dirs
+        ns = [[tuple(f.normal) for f in v.link_faces] or [(0.0, 0.0, 1.0)]
+              for v in verts]
+        normals_dirs = push_directions(points, ns, closed)
+        tangents = chain_tangents(points, closed)
+        edge_len = total_length(points, closed)
+        data["frames"] = [{"n": list(n), "t": list(t)}
+                          for n, t in zip(normals_dirs, tangents)]
+        data["edge_len"] = edge_len
         with live.suspended():
             settings.wave_data = json.dumps(data)
-    offs = wave_math.offsets(len(verts), params, closed)
 
-    for v, d, base, off in zip(verts, dirs, points, offs):
-        # 原始位置 + 方向 × 位移
-        v.co = (base[0] + d[0] * off,
-                base[1] + d[1] * off,
-                base[2] + d[2] * off)
+    # 每个顶点的 (切向位移比例, 法向位移)
+    moves = wave_math.points_for(len(verts), params, closed, edge_length=edge_len)
+    for v, base, (dup, dnorm), tdir, ndir in zip(verts, points, moves, tangents,
+                                                 normals_dirs):
+        # 原始位置 + 切向滑动 + 法向位移
+        slide = dup * edge_len
+        v.co = (base[0] + tdir[0] * slide + ndir[0] * dnorm,
+                base[1] + tdir[1] * slide + ndir[1] * dnorm,
+                base[2] + tdir[2] * slide + ndir[2] * dnorm)
 
     bm.normal_update()
     if not shared:
@@ -430,12 +473,12 @@ def draw_params(layout, s):
     layout.label(text="波浪", icon='RNDCURVE')
     layout.prop(s, "amplitude")
     layout.prop(s, "count")
-    layout.prop(s, "peak_width")
-    layout.prop(s, "smooth")
+    layout.prop(s, "bulge")
     layout.prop(s, "one_side")
     if s.one_side:
         layout.prop(s, "flip")
     layout.prop(s, "phase")
+    layout.prop(s, "arc_uniform")
 
 
 def register():

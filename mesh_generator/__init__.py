@@ -20,7 +20,7 @@
 bl_info = {
     "name": "网格生成器 (Mesh Generator)",
     "author": "ADMIN",
-    "version": (0, 7, 0),
+    "version": (0, 8, 0),
     "blender": (5, 2, 0),
     "location": "View3D > Add > Mesh；N 面板 > 网格生成器",
     "description": "参数化生成规律性物品网格：海螺/贝壳、褶边裙子、蝴蝶结、多角星、宝石",
@@ -35,6 +35,7 @@ from . import bow_generator
 from . import star_generator
 from . import gem_generator
 from . import wave_generator
+from . import hotreload
 from . import frill_generator
 from . import panels
 from . import ui
@@ -47,6 +48,7 @@ def register():
     star_generator.register()
     gem_generator.register()
     wave_generator.register()
+    hotreload.register()
     frill_generator.register()
     panels.register()
     ui.register()
@@ -56,6 +58,7 @@ def unregister():
     ui.unregister()
     panels.unregister()
     frill_generator.unregister()
+    hotreload.unregister()
     wave_generator.unregister()
     gem_generator.unregister()
     star_generator.unregister()

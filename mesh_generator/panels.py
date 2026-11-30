@@ -13,8 +13,9 @@ import bpy
 from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
-from . import (bow_generator, frill_generator, frill_presets, gem_generator, live,
-               shell_generator, skirt_generator, star_generator, wave_generator)
+from . import (bow_generator, frill_generator, frill_presets, gem_generator,
+               hotreload, live, shell_generator, skirt_generator, star_generator,
+               wave_generator)
 from .frill_generator import FrillParams as _FrillParams
 
 _MODULES = (shell_generator, skirt_generator, bow_generator, star_generator,
@@ -73,10 +74,9 @@ def draw_wave(layout, context, obj):
                 closed = bool(json.loads(settings.wave_data).get("closed", True))
             except (AttributeError, ValueError):
                 pass
-            info = wave_generator.wave_math.wave_info(
-                settings, n_pts, closed)
-            layout.label(text="这条边上有 {} 个点，每周期 {:.1f} 个点（{} 个波）".format(
-                n_pts, info['per_cycle'], info['count']), icon='INFO')
+            info = wave_generator.wave_math.wave_info(settings, n_pts, closed)
+            layout.label(text="这条边上有 {} 个点，{} 峰 + {} 谷，每峰谷 {:.1f} 个点".format(
+                n_pts, info['cycles'], info['cycles'], info['per_peak']), icon='INFO')
             for note in info['notes']:
                 layout.label(text=note, icon='ERROR')
         if settings.rebuild_error:
@@ -138,6 +138,8 @@ class VIEW3D_PT_mesh_generator(Panel):
     def draw(self, context):
         layout = self.layout
         draw_new(layout)
+        # 开发时改完代码，点这里即可重载，不用重启 Blender
+        hotreload.draw_reload(layout)
 
         obj = context.active_object
         module = _owner(obj)
