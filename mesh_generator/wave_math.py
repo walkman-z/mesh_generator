@@ -346,7 +346,11 @@ def points_for(n_points, params, closed):
     edge_len = params._edge_len if params._edge_len else 1.0
 
     xs, ys = [], []
-    if params.even_arc:
+    # 方形波不参与弧长均分：它的每一段是水平平台、段间是竖直折痕。
+    # 按弧长重采样会往折痕上塞一排 x 相同、y 不同的点（折起来成了薄片墙），
+    # 平台反而分不到点；饱满度放大后点还会乱序。折痕本来就该是一条棱，不布点。
+    use_arc = params.even_arc and getattr(params, 'shape', 'SINE') != 'SQUARE'
+    if use_arc:
         # 沿曲线按等弧长重排横向位置
         samples = _resample_even(n_points, params, nb, bounds, rev, closed, edge_len)
         for k, (x, y) in enumerate(samples):

@@ -215,10 +215,49 @@ for amp, limit in ((0.3, 1.06), (0.6, 1.20), (1.0, 1.45)):
 assert _spacing(1.0, False) > _spacing(0.3, False), "振幅越大参数等分应越不均匀"
 print("  振幅越大，参数等分的间距比越大（等弧长的价值越明显）✓")
 
-# 方形波也能均匀（跳变处必然有一个长段，但不该差到离谱）
-r_sq = _spacing(0.6, True, shape='SQUARE')
-assert r_sq < 1.6, f"方形波等弧长后不应太不均匀，实际比 {r_sq:.2f}"
-print(f"  方形波等弧长：间距比 {r_sq:.2f}（跳变处必然较长）✓")
+# 方形波**不参与**弧长均分：它的段是水平平台、边界是竖直折痕。
+# 按弧长重采样会往折痕上塞一排 x 相同、y 不同的点，平台反而分不到点，
+# 饱满度放大后形状还会乱序。折痕本来就该是一条棱，不需要布点。
+def _square_platforms(bulge):
+    q = wave_math.WaveParams()
+    q.count = 6
+    q.amplitude = 0.4
+    q.shape = 'SQUARE'
+    q.bulge = bulge
+    q._edge_len = 2.0
+    q.even_arc = True          # 即使开关是开的，方形波也应忽略它
+    ys = [y for _, y in wave_math.points_for(60, q, closed=False)]
+    return ys
+
+for bulge in (1.0, 1.5, 2.4, 3.0):
+    ys = _square_platforms(bulge)
+    # 方波只应出现 ±0.4 两个值，绝不能有中间值（那说明点在折痕上）
+    vals = sorted(set(round(y, 6) for y in ys))
+    assert vals == [-0.4, 0.4], f"饱满度 {bulge} 时方形波应只有 ±0.4 两个值，实际 {vals}"
+print("  方形波忽略弧长均分：饱满度 1.0/1.5/2.4/3.0 都只有 ±0.4 两个平台值 ✓")
+
+# 折痕上不能堆点：同一点上不能有一串 x 相同、y 不同的顶点。
+# （注意不能要求横向单调递增——饱满度放大时点本来就该越过段边界，
+#   那是“相邻峰互相探入”的设计，与折痕堆点是两件事。）
+q = wave_math.WaveParams()
+q.count = 6
+q.amplitude = 0.4
+q.shape = 'SQUARE'
+q.bulge = 2.4
+q._edge_len = 2.0
+q.even_arc = True
+moves = wave_math.points_for(60, q, closed=False)
+xs = [k / 59 + du for k, (du, _y) in enumerate(moves)]
+# 统计“完全相同 x”的顶点数：真实折痕墙会有大批整列重合的点
+from collections import Counter
+worst = max(Counter(round(x, 4) for x in xs).values())
+assert worst <= 2, f"同一点上堆了 {worst} 个顶点，说明折痕被切成竖墙：{xs[:12]}"
+print(f"  方形波折痕上没有堆点（同一横向位置最多 {worst} 个顶点）✓")
+
+# 与正弦对照：正弦仍然做均分
+r_sine = _spacing(0.6, True, shape='SINE')
+assert r_sine < 1.20, f"正弦仍应按弧长均分，实际比 {r_sine:.2f}"
+print(f"  对照：正弦仍等弧长（间距比 {r_sine:.2f}），方形波不参与 ✓")
 
 # 开关语义：横向间距
 def _xgap(even_arc):
