@@ -102,6 +102,17 @@ def differences(installed, wanted):
     return "; ".join(sorted(names))
 
 
+def read_version(pkg_dir):
+    """从 __init__.py 里读 bl_info 的 version，返回 "0.10.0" 这样的字符串。"""
+    import re
+    init = Path(pkg_dir) / "__init__.py"
+    if not init.is_file():
+        return "?"
+    text = init.read_text(encoding="utf-8")
+    m = re.search(r'"version":\s*\((\d+),\s*(\d+),\s*(\d+)\)', text)
+    return ".".join(m.groups()) if m else "?"
+
+
 def main():
     parser = argparse.ArgumentParser(description="把网格生成器装进本机 Blender 的用户目录")
     parser.add_argument("--check", action="store_true", help="只检查已安装版本与 HEAD 是否一致")
@@ -120,14 +131,14 @@ def main():
     try:
         staged = stage(head_archive(), staging)
         wanted = digests(staged)
-        print(f"HEAD 版本：{len(wanted)} 个文件")
+        print(f"HEAD 版本：{read_version(staged)}（{len(wanted)} 个文件）")
 
         if args.check:
             if not target.is_dir():
                 fail(f"尚未安装：{target}")
             installed = digests(target)
             if installed == wanted:
-                print(f"CHECK_OK 已安装版本与 HEAD 一致：{target}")
+                print(f"CHECK_OK 已安装版本与 HEAD 一致（{read_version(target)}）：{target}")
                 return
             fail("已安装版本与 HEAD 不一致：" + differences(installed, wanted))
 
@@ -135,6 +146,8 @@ def main():
         print(f"安装前 config/ 共 {len(before)} 个文件，已记录哈希")
 
         existed = target.exists()
+        old_version = read_version(target) if existed else "?"
+        new_version = read_version(staged)
         backup = None
         if existed:
             if not is_ours(target):
@@ -163,6 +176,9 @@ def main():
     if backup is not None:
         shutil.rmtree(backup.parent)
     print(f"INSTALL_OK {'更新' if existed else '安装'}完成：{target}")
+    print(f"  版本 {old_version} -> {new_version}" if existed and old_version != new_version
+          else f"  版本 {new_version}" + ("（与安装前相同，确认这次改动是否该升版本号）"
+                                          if existed else ""))
     print(f"  {len(installed)} 个文件与 HEAD 逐一一致")
     print("  config/ 目录下的既有文件全部未变，没有新增文件")
     if existed:

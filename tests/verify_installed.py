@@ -27,6 +27,14 @@ def guard():
     assert os.environ.get("PYTHONDONTWRITEBYTECODE") == "1", "没有设置 PYTHONDONTWRITEBYTECODE=1，中止"
 
 
+def repo_version():
+    """仓库里 __init__.py 的版本号，用来与已安装的那份比对。"""
+    import re
+    text = open(os.path.join(WS, "mesh_generator", "__init__.py"), encoding="utf-8").read()
+    m = re.search(r'"version":\s*\((\d+),\s*(\d+),\s*(\d+)\)', text)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
 def listing(folder):
     return sorted(os.path.relpath(os.path.join(root, name), folder)
                   for root, _dirs, names in os.walk(folder) for name in names)
@@ -76,12 +84,19 @@ def main():
     assert skirt.meshgen_skirt.is_generated and skirt.meshgen_skirt.seam_follow_body is True, \
         "已安装的裙子生成器没有“缝线处跟随裙身”"
     count += 1
+    # 已安装的那份必须是仓库当前版本。之前漏升版本号，这个检查能立刻发现：
+    # 文件内容虽然更新了，但界面上的版本号还停在旧值会让人以为没装上。
+    want = repo_version()
+    got = tuple(mesh_generator.bl_info.get("version", ()))
+    assert want is None or got == want,         f"已安装版本 {got} 与仓库版本 {want} 不一致（是不是忘了升 bl_info 的 version？）"
+    want_str = ".".join(str(x) for x in got)
+
     mesh_generator.unregister()
 
     assert listing(package_dir) == before, "验证过程中已安装目录里多了或少了文件"
     print(f"INSTALLED_OK {package_dir}")
-    print(f"  Blender {bpy.app.version_string}，{len(before)} 个文件，{count} 次生成全部成功，"
-          f"实时调参可用，目录内容未变")
+    print(f"  Blender {bpy.app.version_string}，版本 {want_str}，{len(before)} 个文件，"
+          f"{count} 次生成全部成功，实时调参可用，目录内容未变")
 
 
 try:
