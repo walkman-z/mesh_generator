@@ -35,6 +35,13 @@ def wave_props(update=None):
     """属性的唯一定义。update 是参数组的改动回调，算子不需要。"""
     options = {} if update is None else {"update": update}
     return {
+        'shape': EnumProperty(
+            name="波形",
+            items=(('SINE', "正弦", "圆滑的波浪：段内按正弦起伏，段与段平滑相接"),
+                   ('SQUARE', "方形", "平台 + 陡直折痕：整段保持满幅，只在段边界跳变，"
+                                       "像手工折出的刀褶")),
+            default=_D.shape,
+            description="波形形状", **options),
         'amplitude': FloatProperty(
             name="振幅", default=_D.amplitude, min=0.0, soft_max=2.0,
             description="波峰到波谷的位移量（绝对长度，Blender 单位）", **options),
@@ -517,6 +524,7 @@ class MESHGEN_OT_wave_clear(Operator):
 def draw_params(layout, s):
     """参数控件。s 是算子实例或物体上的参数组。"""
     layout.label(text="波浪", icon='RNDCURVE')
+    layout.prop(s, "shape", expand=True)
     layout.prop(s, "amplitude")
     layout.prop(s, "count")
     layout.prop(s, "bulge")

@@ -365,7 +365,8 @@ def main():
         cube.meshgen_wave.one_side = True
         trace2 = draw_sidebar(cube, mode='EDIT_MESH')
         assert "flip" in set(trace2.props()), "单边模式下应显示反转"
-        print(f"  N 面板 [波浪 · 有关联] OK  参数 {len(props)} 项，单边时显示反转")
+        assert "shape" in props, "应显示波形切换"
+        print(f"  N 面板 [波浪 · 有关联] OK  参数 {len(props)} 项（含波形切换），单边时显示反转")
     finally:
         cube.meshgen_wave.is_generated = False
         cube.meshgen_wave.wave_data = ""

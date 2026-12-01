@@ -231,7 +231,78 @@ print(f"  点密度渐变 3x：末段宽度是首段的 {r:.2f}（点因此更�
 assert wave_math.WaveParams().count == 2, "周期数默认应为 2"
 print("  周期数默认值 = 2 ✓")
 
-# 7) 随机起伏：同种子幂等、换种子不同、幅度受 jitter 控制
+# 7) 方形波：平台恒定、边界跳变；正弦是圆滑过渡
+def _run(q, N=400):
+    return wave_math.points_for(N, q, closed=False)
+
+q = wave_math.WaveParams()
+q.count = 4
+q.amplitude = 1.0
+q.shape = 'SINE'
+sine_y = [d for _, d in _run(q)]
+q.shape = 'SQUARE'
+sq_y = [d for _, d in _run(q)]
+
+# 方形：段内除边界附近外都应是满幅 ±1
+mid = sq_y[1:-1]
+assert all(abs(abs(y) - 1.0) < 1e-6 for y in mid),     f"方形波平台应恒为满幅：{sorted(set(round(y, 4) for y in mid))[:6]}"
+print(f"  方形波：平台恒为满幅 ±1.0（{len(mid)} 个点全部命中）✓")
+
+# 正弦：段内是连续变化的，同一段里得有各种中间值
+seg = sine_y[1:len(sine_y) // 4 - 1]
+assert len(set(round(y, 3) for y in seg)) > 20, "正弦波段内应有连续变化的中间值"
+print(f"  正弦波：段内连续变化（{len(set(round(y, 3) for y in seg))} 个不同值）✓")
+
+# 方形波的平台是等高的，没有“严格局部极值”，所以不能数峰谷，
+# 要数**正负跳变**：开链 count=4 时应恰好跳变 3 次（+ - + -）。
+flips = sum(1 for i in range(1, len(sq_y))
+            if (sq_y[i] > 0) != (sq_y[i - 1] > 0))
+assert flips == 3, f"方形 count=4 开链应跳变 3 次，实际 {flips}"
+print(f"  方形波：开链 count=4 恰好跳变 {flips} 次（交替 + - + -）✓")
+
+# 跳变必须陡：相邻两点之间直接跨过整个振幅
+big = max(abs(sq_y[i] - sq_y[i - 1]) for i in range(1, len(sq_y)))
+assert big > 1.9, f"方形波的跳变应直接跨满振幅（2.0），实际最大步长 {big:.3f}"
+print(f"  方形波跳变陡直：相邻点最大跨 {big:.2f}（满幅 2.0）✓")
+
+# 两种波形的极值相同（振幅语义不变）。
+# 正弦的段端恰好是 0，采样未必落在极值上，所以用相位把峰挪到采样点上。
+q_s = wave_math.WaveParams()
+q_s.count = 4
+q_s.amplitude = 1.0
+q_s.shape = 'SINE'
+q_s.phase = 90.0 / 4          # 四分之一段的 1/4 处，让某点正好落在峰顶
+sine_y2 = [d for _, d in _run(q_s)]
+assert abs(max(sq_y) - max(sine_y2)) < 0.02 and abs(min(sq_y) - min(sine_y2)) < 0.02,     f"两种波形振幅应一致：方形 {max(sq_y):.3f}/{min(sq_y):.3f}，"     f"正弦 {max(sine_y2):.3f}/{min(sine_y2):.3f}"
+print(f"  两种波形振幅一致：±{max(sq_y):.2f}（切换波形不改变振幅语义）✓")
+
+# 方形波 + 随机起伏：平台仍平，但各段高度不同
+q.jitter = 0.3
+q.seed = 1
+sq_j = [d for _, d in _run(q)]
+per = len(sq_j) // 4
+lvl = [max(abs(y) for y in sq_j[i * per:(i + 1) * per]) for i in range(4)]
+assert max(lvl) - min(lvl) > 0.05, f"方形波 + 随机应各段高度不同：{lvl}"
+for i in range(4):
+    chunk = sq_j[i * per + 1:(i + 1) * per - 1]
+    assert max(abs(y) for y in chunk) - min(abs(y) for y in chunk) < 1e-6,         f"第 {i} 段加了随机也该是平的：{chunk[:3]}"
+print(f"  方形波 + 随机起伏：各段高 {min(lvl):.2f}..{max(lvl):.2f}，段内仍是平台 ✓")
+
+# 方形波 + 单边：只朝一侧
+q2 = wave_math.WaveParams()
+q2.count = 4
+q2.amplitude = 1.0
+q2.shape = 'SQUARE'
+q2.one_side = True
+dn = [d for _, d in _run(q2)]
+assert min(dn) > -1e-9, f"方形 + 单边不该有负值：{min(dn):.4f}"
+print("  方形波 + 单边：只朝一侧（0..+1）✓")
+
+# 默认仍是正弦（不改变已有行为）
+assert wave_math.WaveParams().shape == 'SINE', "默认波形应为正弦"
+print("  默认波形 = 正弦（原有行为不变）✓")
+
+# 8) 随机起伏：同种子幂等、换种子不同、幅度受 jitter 控制
 def _seg_peaks(q, nb=8, N=800):
     ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
     per = N // nb

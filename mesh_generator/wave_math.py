@@ -10,8 +10,10 @@
    **天然会越过本段的起点**、伸进相邻段里（相邻峰因此互相探入）。
 4. 剩下的过渡段：把中段之外的点线性铺在“中段外沿”与“段边界”之间。
 
-然后每个点的**法向位移**由它在本段里的相位决定（正弦），
-中段越宽 → 峰值区域越宽。
+然后每个点的**法向位移**由它在本段里的相位决定，有两种波形：
+- **正弦**：`sin(π·local)`，两端归零、中间到满幅，是圆滑的波浪；
+- **方形**：整段恒为满幅，只在段边界处跳变，得到平台 + 陡直折痕，
+  像手工折出来的刀褶（真实褶裙就是这样）。
 
 「周期数」是峰 + 谷的**总数**：4 = 2 峰 + 2 谷。
 开链允许任意整数；环形闭合边强制偶数（首尾才接得上）。
@@ -29,6 +31,7 @@ class WaveParams:
         'one_side', 'flip', 'phase',
         'width_end', 'amp_end', 'count_end', 'reverse_gradient',
         'jitter', 'seed',
+        'shape',
     )
 
     def __init__(self):
@@ -57,6 +60,9 @@ class WaveParams:
         # 随机数由 (seed, 段号) 决定，所以同一个种子永远得到同一个形状（幂等）。
         self.jitter = 0.0
         self.seed = 0
+
+        # 波形：'SINE' = 正弦；'SQUARE' = 方形（平台 + 陡直折痕）
+        self.shape = 'SINE'
 
 
 def bump_count(params, closed):
@@ -130,6 +136,23 @@ def amp_jitter(seg, params):
     return 1.0 + (unit * 2.0 - 1.0) * min(max(params.jitter, 0.0), 1.0)
 
 
+def wave_value(local, seg, params):
+    """段内的归一化波形值：峰段为正、谷段为负。
+
+    - 正弦：`sin(π·local)`，两端 0、中间到 1，段与段之间平滑相接；
+    - 方形：整段恒为 1，只在段的边界处换向。相邻两段因此由一条陡直的
+      折痕相连，平台保持水平 —— 与手工折出的刀褶一致。
+
+    两种波形共用同一套“段”与切向位移（饱满度），所以随机起伏、振幅渐变、
+    单边模式都可以叠加。
+    """
+    if getattr(params, 'shape', 'SINE') == 'SQUARE':
+        y = 1.0
+    else:
+        y = sin(pi * local)
+    return -y if seg % 2 else y
+
+
 def _grade(t, end, reverse):
     """渐变倍数：t=0 时为 1，t=1 时为 end（reverse 时反过来）。"""
     if abs(end - 1.0) < 1e-9:
@@ -188,11 +211,8 @@ def transform(u, params, n_bumps, bounds=None, local=None):
             new_local = outer_hi + t * (1.0 - outer_hi)
 
     u_new = a + new_local * span
-    # 段内相位：峰段用 0..1 的半正弦，谷段取负
-    y = sin(pi * local)
-    if seg % 2:
-        y = -y
-    return u_new, y
+    # 段内的波形值：峰段为正、谷段为负（正弦或方形，见 wave_value）
+    return u_new, wave_value(local, seg, params)
 
 
 def _apply_mode(y, params):
@@ -228,7 +248,15 @@ def points_for(n_points, params, closed):
     for k in range(n_points):
         u0 = (k / n_points) if closed else (
             k / (n_points - 1) if n_points > 1 else 0.0)
-        u = (u0 + params.phase / 360.0) % 1.0
+        u = u0 + params.phase / 360.0
+        wrapped = u % 1.0
+        if not closed and wrapped == 0.0 and u > 0.0:
+            # 开链末端（u0=1）不要折回起点：它属于**最后一段**。
+            # 折回去会让末点拿到第一段的波形值与符号——正弦在 0 和 1 处
+            # 都是 0 所以看不出来，方形波会直接显示成相反的符号。
+            u = 1.0
+        else:
+            u = wrapped
 
         # 落在第几段、段内比例
         seg = 0

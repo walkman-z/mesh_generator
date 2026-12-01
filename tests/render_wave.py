@@ -89,7 +89,7 @@ def main():
         wave(obj, **dict(base, **extra))
         u.set_solid()
         pts = u.world_points([obj])
-        u.point_camera(pts, 12, -90, margin=1.06, lens=55)
+        u.point_camera(pts, 3, 0, margin=1.10, lens=55)
         u.render(f"wave_strip_{name}_front.png")
         u.point_camera(pts, 55, -35, margin=1.06, lens=50)
         u.render(f"wave_strip_{name}_iso.png")
@@ -133,8 +133,36 @@ def main():
         pts = u.world_points([obj])
         u.point_camera(pts, 22, -35, margin=1.08, lens=50)
         u.render(f"wave_jitter_{name}_iso.png")
-        u.point_camera(pts, 12, -90, margin=1.06, lens=50)
+        u.point_camera(pts, 3, 0, margin=1.08, lens=50)
         u.render(f"wave_jitter_{name}_front.png")
+
+    # 5) 波形形状：正弦 vs 方形（平台 + 陡直折痕）
+    for name, extra in (
+            ("sine", dict(shape='SINE')),
+            ("square", dict(shape='SQUARE')),
+            ("square_jitter", dict(shape='SQUARE', jitter=0.3, seed=5))):
+        u.clear_scene()
+        obj = make_skirt()
+        obj.color = u.SKIN
+        wave(obj, amplitude=0.25, count=12, bulge=1.0, mid_width=0.6, **extra)
+        u.set_solid()
+        pts = u.world_points([obj])
+        u.point_camera(pts, 22, -35, margin=1.08, lens=50)
+        u.render(f"wave_shape_{name}_iso.png")
+        u.point_camera(pts, 78, 0, margin=1.06, lens=50)
+        u.render(f"wave_shape_{name}_top.png")
+
+    # 6) 直边上的方形波（正对着看，跳变最清楚）
+    u.clear_scene()
+    obj = make_strip()
+    obj.color = u.SKIN
+    wave(obj, amplitude=0.3, count=8, bulge=1.0, mid_width=0.6, shape='SQUARE')
+    u.set_solid()
+    pts = u.world_points([obj])
+    u.point_camera(pts, 3, 0, margin=1.10, lens=55)
+    u.render("wave_shape_square_strip_front.png")
+    u.point_camera(pts, 55, -28, margin=1.08, lens=50)
+    u.render("wave_shape_square_strip_iso.png")
 
     print("RENDER_DONE")
 
