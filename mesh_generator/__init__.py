@@ -7,6 +7,8 @@
   * 蝴蝶结（缎带环 + 中心结 + 垂带）
   * 多角星（星形轮廓挤出 + 倒角）
   * 宝石（冠部 + 腰部 + 亭部的刻面切割）
+  * 折扇（折裥扇面 + 扇骨）
+  * 雨伞（拱形伞面 + 伞尖 + 伞柄 + 骨架）
 
 编辑模式工具：
   * 边界褶边：从选中边生成一片新褶边面
@@ -20,10 +22,10 @@
 bl_info = {
     "name": "网格生成器 (Mesh Generator)",
     "author": "ADMIN",
-    "version": (0, 8, 0),
+    "version": (0, 9, 0),
     "blender": (5, 2, 0),
     "location": "View3D > Add > Mesh；N 面板 > 网格生成器",
-    "description": "参数化生成规律性物品网格：海螺/贝壳、褶边裙子、蝴蝶结、多角星、宝石",
+    "description": "参数化生成规律性物品网格：海螺/贝壳、褶边裙子、蝴蝶结、多角星、宝石、折扇、雨伞",
     "category": "Add Mesh",
 }
 
@@ -35,6 +37,8 @@ from . import bow_generator
 from . import star_generator
 from . import gem_generator
 from . import wave_generator
+from . import fan_generator
+from . import umbrella_generator
 from . import hotreload
 from . import frill_generator
 from . import panels
@@ -48,6 +52,8 @@ def register():
     star_generator.register()
     gem_generator.register()
     wave_generator.register()
+    fan_generator.register()
+    umbrella_generator.register()
     hotreload.register()
     frill_generator.register()
     panels.register()
@@ -59,6 +65,8 @@ def unregister():
     panels.unregister()
     frill_generator.unregister()
     hotreload.unregister()
+    umbrella_generator.unregister()
+    fan_generator.unregister()
     wave_generator.unregister()
     gem_generator.unregister()
     star_generator.unregister()

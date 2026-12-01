@@ -13,13 +13,13 @@ import bpy
 from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
-from . import (bow_generator, frill_generator, frill_presets, gem_generator,
+from . import (bow_generator, fan_generator, frill_generator, frill_presets, gem_generator,
                hotreload, live, shell_generator, skirt_generator, star_generator,
-               wave_generator)
+               umbrella_generator, wave_generator)
 from .frill_generator import FrillParams as _FrillParams
 
 _MODULES = (shell_generator, skirt_generator, bow_generator, star_generator,
-            gem_generator)
+            gem_generator, fan_generator, umbrella_generator)
 _ATTRS = tuple(module.SETTINGS for module in _MODULES)          # 参数组在物体上的属性名
 _BY_ATTR = {module.SETTINGS: module for module in _MODULES}     # 属性名 -> 生成器
 _BY_KIND = {module.KIND: module for module in _MODULES}         # 类型 -> 生成器
@@ -45,6 +45,9 @@ def draw_new(layout):
     row.operator("meshgen.add_bow", text="蝴蝶结", icon='ADD')
     row.operator("meshgen.add_star", text="多角星", icon='ADD')
     row.operator("meshgen.add_gem", text="宝石", icon='ADD')
+    row = layout.row(align=True)
+    row.operator("meshgen.add_fan", text="折扇", icon='ADD')
+    row.operator("meshgen.add_umbrella", text="雨伞", icon='ADD')
 
 
 def draw_wave(layout, context, obj):
@@ -197,6 +200,7 @@ class MESHGEN_OT_apply_preset(Operator):
         items=[(shell_generator.KIND, "海螺/贝壳", ""), (skirt_generator.KIND, "褶边裙子", ""),
                (bow_generator.KIND, "蝴蝶结", ""), (star_generator.KIND, "多角星", ""),
                (gem_generator.KIND, "宝石", ""),
+               (fan_generator.KIND, "折扇", ""), (umbrella_generator.KIND, "雨伞", ""),
                (frill_generator.KIND, "边界褶边", "")])
     preset: StringProperty()
 

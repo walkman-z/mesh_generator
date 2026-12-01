@@ -5,6 +5,7 @@
 """
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -33,8 +34,10 @@ hot = os.path.join(addons, "mesh_generator", "hotreload.py")
 with open(hot, "a", encoding="utf-8") as f:
     f.write("\n\nMARKER = 'NEW_CODE_LOADED'\n")
 init = os.path.join(addons, "mesh_generator", "__init__.py")
-src = open(init, encoding="utf-8").read().replace(
-    '"version": (0, 8, 0)', '"version": (7, 7, 7)')
+src = open(init, encoding="utf-8").read()
+# 版本号随插件升级会变，用正则替换而不是写死旧值
+src, count = re.subn(r'"version": \(\d+, \d+, \d+\)', '"version": (7, 7, 7)', src, count=1)
+assert count == 1, "没能找到 bl_info 里的 version 行"
 open(init, "w", encoding="utf-8").write(src)
 
 from mesh_generator import hotreload  # noqa: E402

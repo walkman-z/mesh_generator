@@ -24,6 +24,7 @@ run tests/skirt_smoke_test.py
 run tests/frill_smoke_test.py
 run tests/bow_star_smoke_test.py
 run tests/gem_smoke_test.py
+run tests/fan_umbrella_smoke_test.py
 run tests/wave_smoke_test.py
 run tests/hotreload_check.py
 run tests/live_check.py
