@@ -51,13 +51,15 @@ def wave_props(update=None):
                         "奇数按偶数处理（半个周期接不上）", **options),
         'mid_width': FloatProperty(
             name="中段占比", default=_D.mid_width, min=0.05, max=0.95,
-            description="每个峰/谷中被缩放的那一段占多长；越大参与拉宽的点越多",
+            description="每个峰/谷中被缩放的那一段占多长；越大参与拉宽的点越多。"
+                        "仅对正弦波有效，方波的形状只由饱满度决定",
             **options),
         'bulge': FloatProperty(
             name="饱满度", default=_D.bulge, min=0.1, soft_max=4.0,
-            description="峰/谷中段的点，以段中心为原点沿横向放大的倍数。"
-                        "1 = 标准正弦；越大中段越宽；超过约 1.7 时中段的点会"
-                        "越过本段起点，相邻峰互相探入", **options),
+            description="正弦：峰/谷中段的点以段中心为原点沿横向放大的倍数"
+                        "（1 = 标准正弦，越大中段越宽）。"
+                        "方形：控制**顶部平台的横向宽度** —— 1 = 纯方波（竖直折痕），"
+                        "调大后顶部变宽、底部变窄，折痕变成斜线", **options),
         'one_side': BoolProperty(
             name="单边褶", default=_D.one_side,
             description="关闭时向两侧对称摆（波峰在一侧、波谷在另一侧）；"

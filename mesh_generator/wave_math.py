@@ -146,8 +146,15 @@ def amp_jitter(seg, params):
     return 1.0 + (unit * 2.0 - 1.0) * min(max(params.jitter, 0.0), 1.0)
 
 
+def _seg_amp(seg, nb, params):
+    """该段的振幅倍数：渐变 × 随机起伏。方波与正弦共用同一个定义。"""
+    seg_t = seg / max(1, nb - 1) if nb > 1 else 0.0
+    return _grade(seg_t, params.amp_end, params.reverse_gradient) * amp_jitter(seg, params)
+
+
 def fold_width(params):
-    """方形波每段末尾用来过渡的折痕宽度（占段长的比例），由饱满度决定。
+    """【已废弃】旧的方形波折痕宽度。现在方波的形状由 square_corners() 定义，
+    宽度只由饱满度决定，**不使用中段占比 mid_width**。保留此函数仅为兼容旧记录。
 
     饱满度 1.0 时是 0：纯方波，折痕竖直。
     饱满度放大时折痕展开成斜线 —— 这正是手工把方波“拉宽”的样子。
@@ -370,6 +377,11 @@ def points_for(n_points, params, closed):
     rev = params.reverse_gradient
     edge_len = params._edge_len if params._edge_len else 1.0
 
+    # 方形波走独立分支：转折点定义形状、转折点必须占用顶点。
+    # 下面正弦的代码保持原样，不受影响。
+    if getattr(params, 'shape', 'SINE') == 'SQUARE':
+        return _square_points(n_points, params, closed, nb, bounds, edge_len)
+
     xs, ys = [], []
     if params.even_arc and getattr(params, 'shape', 'SINE') == 'SQUARE':
         # 方形波按**水平长度**均分，不按三维弧长。
@@ -404,6 +416,132 @@ def points_for(n_points, params, closed):
         xs.append(x - u0)
         ys.append(y)
     return list(zip(xs, ys))
+
+
+def square_corners(params, nb, bounds):
+    """方波的**转折点折线** [(x, y)]，x 横向比例、y 归一化高度。
+
+    一个周期 = 峰段 + 谷段，形状是：
+
+        峰平台 ──┐
+                 ╲
+                  ╲____ 谷平台
+                       ╲
+                        └── 下一个峰平台
+
+    **饱满度控制顶部平台的横向宽度**：
+    - 1.0：峰平台占满自己的段（纯方波，折痕竖直）；
+    - 越大：峰平台越宽（伸进谷段的地盘），谷平台相应变窄，
+      两侧形成斜折痕 —— 上宽下窄的倒梯形。
+
+    形状只由这里决定，与布点无关。
+    """
+    t = 1.0 - 1.0 / max(params.bulge, 1.0)     # 0 在 1.0，趋近 1 在很大
+    w_top = 1.0 + 0.45 * t
+    w_bot = 1.0 - 0.75 * t
+
+    pts = []
+    i = 0
+    x_start = bounds[0][0]
+    while i < nb:
+        a, b = bounds[i]
+        span = b - a
+        A = _seg_amp(i, nb, params)
+        sgn = 1.0 if i % 2 == 0 else -1.0
+        y = sgn * A
+
+        if i + 1 >= nb:
+            # 开链奇数段：最后一段单独收尾，没有配对的谷段
+            pts.append((x_start, y))
+            pts.append((b, y))
+            break
+
+        a2, b2 = bounds[i + 1]
+        span2 = b2 - a2
+        A2 = _seg_amp(i + 1, nb, params)
+        sgn2 = 1.0 if (i + 1) % 2 == 0 else -1.0
+        y2 = sgn2 * A2
+
+        avail = b2 - x_start                  # 这个周期的总宽度
+        T = w_top * span                      # 峰平台
+        B = w_bot * span2                     # 谷平台
+        over = T + B - avail
+        if over > 0:                          # 放不下就等比压缩
+            k = avail / (T + B)
+            T *= k
+            B *= k
+        C = max(0.0, (avail - T - B) * 0.5)   # 单侧斜折痕的横向宽度
+
+        pts.append((x_start, y))              # 峰平台起点
+        pts.append((x_start + T, y))          # 峰平台终点
+        pts.append((x_start + T + C, y2))     # 谷平台起点（斜折痕到底）
+        pts.append((x_start + T + C + B, y2)) # 谷平台终点
+        x_start = b2
+        i += 2
+
+    return pts
+
+
+def _square_points(n_points, params, closed, nb, bounds, edge_len):
+    """方波布点：**转折点必须落在顶点上**，其余按弧长补。
+
+    顶点不能新增，所以“均匀”只能靠重排横向位置。转折点（平台端点、
+    折痕底端）先各占一个顶点，保证棱角不被切掉；剩下的顶点按各段
+    弧长比例分配、段内等分。
+    """
+    pts = square_corners(params, nb, bounds)
+    if len(pts) < 2:
+        return [(0.0, 0.0)] * n_points
+
+    # 累计弧长（含竖直折痕，所以振幅大时折痕上也会分到点）
+    cum = [0.0]
+    for i in range(len(pts) - 1):
+        dx = (pts[i + 1][0] - pts[i][0]) * edge_len
+        dy = pts[i + 1][1] - pts[i][1]
+        cum.append(cum[-1] + math.hypot(dx, dy))
+
+    n_corner = len(pts)
+    if n_corner >= n_points:
+        idx = [round(i * (n_corner - 1) / max(1, n_points - 1))
+               for i in range(n_points)]
+        sel = [pts[i] for i in idx]
+    else:
+        spare = n_points - n_corner
+        lens = [cum[i + 1] - cum[i] for i in range(n_corner - 1)]
+        tot = sum(lens) or 1.0
+        alloc = [int(spare * L / tot) for L in lens]
+        diff = spare - sum(alloc)
+        order = sorted(range(len(alloc)), key=lambda i: -lens[i])
+        k = 0
+        while diff != 0 and order:
+            i = order[k % len(order)]
+            if diff > 0:
+                alloc[i] += 1
+                diff -= 1
+            elif alloc[i] > 0:
+                alloc[i] -= 1
+                diff += 1
+            k += 1
+
+        sel = [pts[0]]
+        for i in range(n_corner - 1):
+            a0, b0 = cum[i], cum[i + 1]
+            n_fill = alloc[i]
+            for t in range(1, n_fill + 1):
+                target = a0 + (b0 - a0) * t / (n_fill + 1)
+                # 在折线上定位并插值
+                lo, hi = i, i + 1
+                frac = (target - a0) / (b0 - a0) if b0 > a0 else 0.0
+                sel.append((pts[lo][0] + (pts[hi][0] - pts[lo][0]) * frac,
+                            pts[lo][1] + (pts[hi][1] - pts[lo][1]) * frac))
+            sel.append(pts[i + 1])
+
+    out = []
+    for k, (x, y) in enumerate(sel):
+        u0 = (k / n_points) if closed else (
+            k / (n_points - 1) if n_points > 1 else 0.0)
+        out.append((x - u0, _apply_mode(y, params)))
+    return out
 
 
 def wave_info(params, n, closed):

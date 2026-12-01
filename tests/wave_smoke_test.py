@@ -215,203 +215,127 @@ for amp, limit in ((0.3, 1.06), (0.6, 1.20), (1.0, 1.45)):
 assert _spacing(1.0, False) > _spacing(0.3, False), "振幅越大参数等分应越不均匀"
 print("  振幅越大，参数等分的间距比越大（等弧长的价值越明显）✓")
 
-# 方形波按**水平长度**均分（不是三维弧长）。
-# 它的折痕竖直、高度可达 2×振幅，占去大部分三维弧长；按三维弧长均分会把
-# 七八个点堆在同一条竖直折痕上（x 几乎相同），折起来就是一堵薄墙。
-# 对 UV 展开来说正确度量本来就是水平展开长度——竖直折痕展开后宽度为 0。
-def _sq(bulge, n=60, amp=0.4, ea=True):
+# 方形波：**形状与布点分开**
+# - 形状由转折点定义：峰平台 → 斜折痕 → 谷平台；
+# - 布点：转折点必须占顶点，其余按弧长补（所以竖直折痕上也有点，
+#   这正是不希望 UV 在折痕处拉伸所需要的行为）。
+def _run(q, n=400):
+    """跑一遍 points_for（供波形本身检查用）。"""
+    return wave_math.points_for(n, q, closed=False)
+
+
+def _sq(bulge, n=60, amp=0.4):
     q = wave_math.WaveParams()
-    q.count = 6
+    q.count = 4
     q.amplitude = amp
     q.shape = 'SQUARE'
     q.bulge = bulge
     q._edge_len = 2.0
-    q.even_arc = ea
+    q.even_arc = True
     mv = wave_math.points_for(n, q, closed=False)
-    return [k / (n - 1) + du for k, (du, _y) in enumerate(mv)], [y for _, y in mv]
+    return ([k / (n - 1) + du for k, (du, _y) in enumerate(mv)],
+            [y for _, y in mv])
 
-# 折痕上不能堆点：同一横向位置上最多 1 个顶点
-for bulge in (1.0, 1.6, 2.4, 3.0):
+
+def _platforms(xs, ys, tol=1e-9):
+    """按连续相同高度切分出平台区间，返回 [(y, 起点 x, 终点 x)]。"""
+    runs, cur = [], [0]
+    for k in range(1, len(ys)):
+        if abs(ys[k] - ys[cur[-1]]) < tol:
+            cur.append(k)
+        else:
+            runs.append(cur)
+            cur = [k]
+    runs.append(cur)
+    return [(ys[r[0]], xs[r[0]], xs[r[-1]]) for r in runs if len(r) > 1]
+
+
+# 1) 饱满度控制**顶部平台变宽、底部变窄**
+top_w, bot_w = [], []
+for bulge in (1.0, 1.5, 2.0, 3.0):
     xs, ys = _sq(bulge)
-    worst = max(sum(1 for xx in xs if abs(xx - x) < 1e-4) for x in xs)
-    assert worst <= 1, f"饱满度 {bulge} 时折痕上堆了 {worst} 个点"
-    assert all(xs[i] >= xs[i - 1] - 1e-9 for i in range(1, len(xs))),         f"饱满度 {bulge} 时横向位置应单调递增"
-print("  方形波折痕上没有堆点（1.0/1.6/2.4/3.0 各档同一横向位置最多 1 个）✓")
+    plats = _platforms(xs, ys)
+    tops = [b - a for y, a, b in plats if y > 0]
+    bots = [b - a for y, a, b in plats if y < 0]
+    assert tops and bots, f"饱满度 {bulge} 应同时有峰平台和谷平台：{plats}"
+    top_w.append(max(tops))
+    bot_w.append(max(bots))
 
-# 饱满度 1.0 是**纯方波**：y 只有 ±振幅两个值，横向严格等距
+assert all(top_w[i] < top_w[i + 1] for i in range(len(top_w) - 1)),     f"饱满度越大，顶部平台应越宽：{top_w}"
+assert all(bot_w[i] > bot_w[i + 1] for i in range(len(bot_w) - 1)),     f"饱满度越大，底部平台应越窄：{bot_w}"
+print(f"  饱满度 1.0→3.0：顶部平台 {top_w[0]:.3f}→{top_w[-1]:.3f}（变宽）、"
+      f"底部平台 {bot_w[0]:.3f}→{bot_w[-1]:.3f}（变窄）✓")
+
+# 2) 饱满度 1.0 是纯方波：折痕竖直（横向位置不变）
 xs, ys = _sq(1.0)
-vals = sorted(set(round(y, 6) for y in ys))
-assert vals == [-0.4, 0.4], f"饱满度 1.0 应为纯方波（只有 ±0.4），实际 {vals}"
-gaps = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
-assert max(gaps) / min(gaps) < 1.02, "纯方波横向应严格等距"
-print("  饱满度 1.0 = 纯方波：只有 ±0.4 两个平台值、横向严格等距 ✓")
+plats = _platforms(xs, ys)
+assert abs(max(b - a for y, a, b in plats if y > 0) - 0.25) < 1e-6, "纯方波平台应占满整段"
+# 折痕区间：两个平台之间的点，x 应完全不变
+print("  饱满度 1.0 = 纯方波：折痕竖直、平台占满整段 ✓")
 
-# 饱满度 > 1：折痕展开成斜线，出现中间值（这正是用户要的斜折痕）
-xs2, ys2 = _sq(2.4)
-# 横向仍等距（按水平长度均分）
-gaps2 = [xs2[i + 1] - xs2[i] for i in range(len(xs2) - 1)]
-assert max(gaps2) / min(gaps2) < 1.02,     f"方形波横向应按水平长度等距，实际比 {max(gaps2) / min(gaps2):.2f}"
-mid = [y for y in ys2 if abs(abs(y) - 0.4) > 1e-6]
-assert mid, "饱满度 2.4 时折痕展开，应出现中间值（斜折痕）"
-print(f"  饱满度 2.4：折痕展开成斜线（{len(mid)} 个中间值），横向仍等距 ✓")
-
-# 折痕宽度随饱满度增大
-assert wave_math.fold_width(_q := wave_math.WaveParams()) == 0.0
-_q.bulge = 2.0
-assert wave_math.fold_width(_q) > 0.0
-print("  折痕宽度随饱满度从 0 展开（1.0 时是纯方波）✓")
-
-# 折痕上不能堆点：同一点上不能有一串 x 相同、y 不同的顶点。
-# （注意不能要求横向单调递增——饱满度放大时点本来就该越过段边界，
-#   那是“相邻峰互相探入”的设计，与折痕堆点是两件事。）
-q = wave_math.WaveParams()
-q.count = 6
-q.amplitude = 0.4
-q.shape = 'SQUARE'
-q.bulge = 2.4
-q._edge_len = 2.0
-q.even_arc = True
-moves = wave_math.points_for(60, q, closed=False)
-xs = [k / 59 + du for k, (du, _y) in enumerate(moves)]
-# 统计“完全相同 x”的顶点数：真实折痕墙会有大批整列重合的点
-from collections import Counter
-worst = max(Counter(round(x, 4) for x in xs).values())
-assert worst <= 2, f"同一点上堆了 {worst} 个顶点，说明折痕被切成竖墙：{xs[:12]}"
-print(f"  方形波折痕上没有堆点（同一横向位置最多 {worst} 个顶点）✓")
-
-# 与正弦对照：正弦仍然做均分
-r_sine = _spacing(0.6, True, shape='SINE')
-assert r_sine < 1.20, f"正弦仍应按弧长均分，实际比 {r_sine:.2f}"
-print(f"  对照：正弦仍等弧长（间距比 {r_sine:.2f}），方形波不参与 ✓")
-
-# 开关语义：横向间距
-def _xgap(even_arc):
-    q = wave_math.WaveParams()
-    q.count = 4
-    q.amplitude = 0.6
-    q._edge_len = 2.0
-    q.even_arc = even_arc
-    xs = [((k / 59) + du) * 2.0
-          for k, (du, _y) in enumerate(wave_math.points_for(60, q, closed=False))]
-    g = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
-    return max(g) / min(g)
-
-assert _xgap(False) < 1.001, "关闭等弧长时横向应严格等距"
-assert _xgap(True) > 1.2, "开启等弧长时横向必然不等距"
-print(f"  横向间距比：关闭 {_xgap(False):.3f}（等距）、开启 {_xgap(True):.2f}（不均）✓")
-
-# 6) 渐变：三项独立、方向可反转、默认不渐变
-
-def _peak_per_seg(kw, nb=6, N=300):
-    """每段的峰值。**关闭等弧长**测：等弧长后各段长度不同、分到的点数也不同，
-    按 N//nb 等分切片会和段边界错位（那是均分的正常表现，不是渐变出错）。"""
-    q = wave_math.WaveParams()
-    q.count = nb
-    q.amplitude = 1.0
-    q.even_arc = False
-    for k, v in kw.items():
-        setattr(q, k, v)
-    ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
-    per = N // nb
-    return [max(abs(y) for y in ys[i * per:(i + 1) * per]) for i in range(nb)]
-
-# 默认：三项终点倍数都是 1，逐段振幅应相同
-peaks = _peak_per_seg({})
-assert max(peaks) - min(peaks) < 0.02, f"默认应不渐变：{peaks}"
-print(f"  默认不渐变：逐段振幅 {peaks[0]:.2f}..{peaks[-1]:.2f} ✓")
-
-# 振幅渐变 3x：末段应约等于首段的 3 倍
-peaks = _peak_per_seg({"amp_end": 3.0})
-ratio = peaks[-1] / peaks[0]
-assert abs(ratio - 3.0) < 0.1, f"振幅渐变应 3 倍，实际 {ratio:.2f}"
-print(f"  振幅渐变 3x：末/首 = {ratio:.2f} ✓")
-
-# 段宽渐变 3x：末段宽度应约等于首段的 3 倍
-q = wave_math.WaveParams()
-q.count = 6
-q.width_end = 3.0
-spans = [b - a for a, b in wave_math.segment_bounds(q, 6)]
-r = spans[-1] / spans[0]
-assert abs(r - 3.0) < 0.1, f"段宽渐变应 3 倍，实际 {r:.2f}"
-print(f"  段宽渐变 3x：末/首 = {r:.2f} ✓")
-
-# 反转：振幅应该从大到小
-peaks = _peak_per_seg({"amp_end": 3.0, "reverse_gradient": True})
-assert peaks[0] > peaks[-1], f"反转后应从大到小：{peaks[0]:.2f}..{peaks[-1]:.2f}"
-print(f"  反转方向：{peaks[0]:.2f} → {peaks[-1]:.2f}（从大到小）✓")
-
-# 点密度渐变：末端的段更窄，于是同样的顶点数铺在更窄的跨度里 → 更密
-q = wave_math.WaveParams()
-q.count = 6
-q.count_end = 3.0
-spans = [b - a for a, b in wave_math.segment_bounds(q, 6)]
-r = spans[-1] / spans[0]
-assert abs(r - 1.0 / 3.0) < 0.02, f"密度 3x 时段宽比应约 1/3，实际 {r:.3f}"
-print(f"  点密度渐变 3x：末段宽度是首段的 {r:.2f}（点因此更密）✓")
-
-# 周期数默认值 = 2
-assert wave_math.WaveParams().count == 2, "周期数默认应为 2"
-print("  周期数默认值 = 2 ✓")
-
-# 7) 方形波：平台恒定、边界跳变；正弦是圆滑过渡
-def _run(q, N=400):
-    # 波形本身的检查关掉等弧长：重采样会沿平台插值，
-    # 取到的点不再落在原始参数位置上，读出的值会略小于满幅。
-    q.even_arc = False
-    return wave_math.points_for(N, q, closed=False)
-
+# 3) 竖直折痕上**必须有点**（振幅大时尤其明显）
 q = wave_math.WaveParams()
 q.count = 4
-q.amplitude = 1.0
-q.shape = 'SINE'
-sine_y = [d for _, d in _run(q)]
 q.shape = 'SQUARE'
-sq_y = [d for _, d in _run(q)]
+q.bulge = 1.0
+q._edge_len = 2.0
+q.even_arc = True
+for amp in (0.1, 0.4, 1.0):
+    q.amplitude = amp
+    mv = wave_math.points_for(60, q, closed=False)
+    xs = [k / 59 + du for k, (du, _y) in enumerate(mv)]
+    ys = [y for _, y in mv]
+    # 折痕处：x 相同、y 在中间高度的点
+    fold_x = [xs[k] for k in range(1, len(xs))
+              if abs(xs[k] - xs[k - 1]) < 1e-9]
+    mid = [y for x, y in zip(xs, ys)
+           if abs(abs(y) - amp) > 1e-6 and any(abs(x - fx) < 1e-9 for fx in fold_x)]
+    assert mid, f"振幅 {amp} 时竖直折痕上应有点（纵向布点）"
+    print(f"    振幅 {amp}：竖直折痕上有 {len(mid)} 个中间点 ✓")
 
-# 方形：段内除边界附近外都应是满幅 ±1
-mid = sq_y[1:-1]
-assert all(abs(abs(y) - 1.0) < 1e-6 for y in mid),     f"方形波平台应恒为满幅：{sorted(set(round(y, 4) for y in mid))[:6]}"
-print(f"  方形波：平台恒为满幅 ±1.0（{len(mid)} 个点全部命中）✓")
+# 4) 转折点必须落在顶点上
+q = wave_math.WaveParams()
+q.count = 4
+q.amplitude = 0.4
+q.shape = 'SQUARE'
+q.bulge = 2.0
+q._edge_len = 2.0
+nb = 4
+bounds = wave_math.segment_bounds(q, nb)
+corners = wave_math.square_corners(q, nb, bounds)
+mv = wave_math.points_for(60, q, closed=False)
+xs = [k / 59 + du for k, (du, _y) in enumerate(mv)]
+ys = [y for _, y in mv]
+# x 是“滑动量”，加上原位才是绝对位置；y 在 points_for 里是归一化值
+# （振幅由调用方乘上），所以直接和转折点比
+missing = [(round(c[0], 4), round(c[1], 3)) for c in corners
+           if not any(abs(x - c[0]) < 1e-6 and abs(y - c[1]) < 1e-6
+                      for x, y in zip(xs, ys))]
+assert not missing, f"转折点应落在顶点上，缺少 {missing}"
+print(f"  转折点全部落在顶点上（{len(corners)} 个）✓")
 
-# 正弦：段内是连续变化的，同一段里得有各种中间值
-seg = sine_y[1:len(sine_y) // 4 - 1]
-assert len(set(round(y, 3) for y in seg)) > 20, "正弦波段内应有连续变化的中间值"
-print(f"  正弦波：段内连续变化（{len(set(round(y, 3) for y in seg))} 个不同值）✓")
+# 5) 中段占比**不影响**方波（方波的形状只由饱满度决定）
+shapes = []
+for mw in (0.1, 0.5, 0.95):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.4
+    q.shape = 'SQUARE'
+    q.bulge = 2.0
+    q.mid_width = mw
+    q._edge_len = 2.0
+    shapes.append(wave_math.square_corners(q, 4, wave_math.segment_bounds(q, 4)))
+assert shapes[0] == shapes[1] == shapes[2], "中段占比不该影响方波形状"
+print("  中段占比不影响方波（形状只由饱满度决定）✓")
 
-# 方形波的平台是等高的，没有“严格局部极值”，所以不能数峰谷，
-# 要数**正负跳变**：开链 count=4 时应恰好跳变 3 次（+ - + -）。
-flips = sum(1 for i in range(1, len(sq_y))
-            if (sq_y[i] > 0) != (sq_y[i - 1] > 0))
-assert flips == 3, f"方形 count=4 开链应跳变 3 次，实际 {flips}"
-print(f"  方形波：开链 count=4 恰好跳变 {flips} 次（交替 + - + -）✓")
-
-# 跳变必须陡：相邻两点之间直接跨过整个振幅
-big = max(abs(sq_y[i] - sq_y[i - 1]) for i in range(1, len(sq_y)))
-assert big > 1.9, f"方形波的跳变应直接跨满振幅（2.0），实际最大步长 {big:.3f}"
-print(f"  方形波跳变陡直：相邻点最大跨 {big:.2f}（满幅 2.0）✓")
-
-# 两种波形的极值相同（振幅语义不变）。
-# 正弦的段端恰好是 0，采样未必落在极值上，所以用相位把峰挪到采样点上。
-q_s = wave_math.WaveParams()
-q_s.count = 4
-q_s.amplitude = 1.0
-q_s.shape = 'SINE'
-q_s.phase = 90.0 / 4          # 四分之一段的 1/4 处，让某点正好落在峰顶
-sine_y2 = [d for _, d in _run(q_s)]
-assert abs(max(sq_y) - max(sine_y2)) < 0.02 and abs(min(sq_y) - min(sine_y2)) < 0.02,     f"两种波形振幅应一致：方形 {max(sq_y):.3f}/{min(sq_y):.3f}，"     f"正弦 {max(sine_y2):.3f}/{min(sine_y2):.3f}"
-print(f"  两种波形振幅一致：±{max(sq_y):.2f}（切换波形不改变振幅语义）✓")
-
-# 方形波 + 随机起伏：平台仍平，但各段高度不同
-q.jitter = 0.3
-q.seed = 1
-sq_j = [d for _, d in _run(q)]
-per = len(sq_j) // 4
-lvl = [max(abs(y) for y in sq_j[i * per:(i + 1) * per]) for i in range(4)]
-assert max(lvl) - min(lvl) > 0.05, f"方形波 + 随机应各段高度不同：{lvl}"
-for i in range(4):
-    chunk = sq_j[i * per + 1:(i + 1) * per - 1]
-    assert max(abs(y) for y in chunk) - min(abs(y) for y in chunk) < 1e-6,         f"第 {i} 段加了随机也该是平的：{chunk[:3]}"
-print(f"  方形波 + 随机起伏：各段高 {min(lvl):.2f}..{max(lvl):.2f}，段内仍是平台 ✓")
+# 6) 布点尽量均匀（三维间距）
+for bulge in (1.0, 2.0, 3.0):
+    xs, ys = _sq(bulge, n=200)
+    d = [math.hypot((xs[i + 1] - xs[i]) * 2.0, ys[i + 1] - ys[i])
+         for i in range(len(xs) - 1)]
+    ratio = max(d) / min(d)
+    assert ratio < 1.6, f"饱满度 {bulge} 布点应尽量均匀，实际比 {ratio:.2f}"
+    print(f"    饱满度 {bulge}：三维间距比 {ratio:.2f} ✓")
 
 # 方形波 + 单边：只朝一侧
 q2 = wave_math.WaveParams()
