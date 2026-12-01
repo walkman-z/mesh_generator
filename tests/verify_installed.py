@@ -54,24 +54,32 @@ def main():
     assert os.path.normcase(loaded_from) == os.path.normcase(os.path.abspath(package_dir)), \
         f"导入到的不是已安装的那份：{loaded_from}"
 
-    from mesh_generator import presets, skirt_presets
+    from mesh_generator import (bow_presets, fan_presets, gem_presets, presets,
+                                star_presets, umbrella_presets)
 
     mesh_generator.register()
     count = 0
-    for operator in (bpy.ops.meshgen.add_shell, bpy.ops.meshgen.add_ruffle_skirt):
+    # 每个生成器至少新建一次
+    for operator in (bpy.ops.meshgen.add_shell, bpy.ops.meshgen.add_bow,
+                     bpy.ops.meshgen.add_star, bpy.ops.meshgen.add_gem,
+                     bpy.ops.meshgen.add_fan, bpy.ops.meshgen.add_umbrella):
         assert operator() == {'FINISHED'}
         count += 1
-    for meta in presets.PRESETS.values():
-        assert bpy.ops.meshgen.add_shell(**meta['params']) == {'FINISHED'}
-        count += 1
-    for meta in skirt_presets.PRESETS.values():
-        assert bpy.ops.meshgen.add_ruffle_skirt(**meta['params']) == {'FINISHED'}
-        count += 1
+    # 全部预设都要能生成
+    for op_name, preset_mod in (("add_shell", presets),
+                                ("add_bow", bow_presets),
+                                ("add_star", star_presets),
+                                ("add_gem", gem_presets),
+                                ("add_fan", fan_presets),
+                                ("add_umbrella", umbrella_presets)):
+        op = getattr(bpy.ops.meshgen, op_name)
+        for meta in preset_mod.PRESETS.values():
+            assert op(**meta['params']) == {'FINISHED'}
+            count += 1
 
     # 实时调参：参数存在物体上，一改动就重建网格；N 面板已注册
     assert bpy.types.VIEW3D_PT_mesh_generator.is_registered, "已安装的版本没有 N 面板"
-    assert hasattr(bpy.ops.meshgen, "add_frill"), "已安装的版本没有边界褶边算子"
-    assert hasattr(bpy.ops.meshgen, "detach_frill"), "已安装的版本没有解除褶边算子"
+    assert hasattr(bpy.ops.meshgen, "wave_edges"), "已安装的版本没有波浪化算子"
     assert bpy.ops.meshgen.add_shell(segments_per_turn=12, ring_segments=8) == {'FINISHED'}
     obj = bpy.context.view_layer.objects.active
     before_live = len(obj.data.vertices)
@@ -79,10 +87,9 @@ def main():
     assert obj.meshgen_shell.is_generated, "新建的物体没有存下参数"
     assert len(obj.data.vertices) > before_live, "改了参数之后网格没有重建"
     count += 1
-    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=12, body_rows=2) == {'FINISHED'}
-    skirt = bpy.context.view_layer.objects.active
-    assert skirt.meshgen_skirt.is_generated and skirt.meshgen_skirt.seam_follow_body is True, \
-        "已安装的裙子生成器没有“缝线处跟随裙身”"
+    assert bpy.ops.meshgen.add_umbrella(ribs=8, show_ribs=True) == {'FINISHED'}
+    umb = bpy.context.view_layer.objects.active
+    assert umb.meshgen_umbrella.is_generated, "雨伞没有存下参数"
     count += 1
     # 已安装的那份必须是仓库当前版本。之前漏升版本号，这个检查能立刻发现：
     # 文件内容虽然更新了，但界面上的版本号还停在旧值会让人以为没装上。

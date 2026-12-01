@@ -38,15 +38,6 @@ def clear_scene():
             bpy.data.meshes.remove(mesh)
 
 
-def add_skirt(kw, x=0.0, y=0.0):
-    res = bpy.ops.meshgen.add_ruffle_skirt(**kw)
-    assert res == {'FINISHED'}
-    obj = bpy.context.view_layer.objects.active
-    obj.location = (x, y, 0.0)
-    obj.color = SKIN
-    return obj
-
-
 def add_shell(kw, x=0.0, y=0.0, size=None):
     """生成海螺。给了 size 时把包围盒最大边缩放到该尺寸，并把最低点落到 z=0。
 

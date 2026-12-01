@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PKG = "mesh_generator"
-OUR_MODULES = ("shell_math.py", "shell_generator.py", "ruffle_math.py", "skirt_generator.py")
+OUR_MODULES = ("shell_math.py", "shell_generator.py", "bow_math.py", "bow_generator.py")
 
 # AppData 下的 Blender\\5.2 是指向这里的符号链接；三个 Blender 共用这一份配置
 DEFAULT_SCRIPTS_DIR = r"D:\SOFTWEAR\blender-userdata-5.2\scripts"

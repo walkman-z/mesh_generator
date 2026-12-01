@@ -24,23 +24,21 @@ import bpy  # noqa: E402
 
 import mesh_generator  # noqa: E402
 from mesh_generator import (live, panels, presets, shell_generator,  # noqa: E402
-                            skirt_generator, skirt_presets,
                             bow_generator, bow_presets, star_generator, star_presets,
                             gem_generator, gem_presets,
                             fan_generator, fan_presets, umbrella_generator, umbrella_presets)
 from mesh_generator.shell_generator import MESHGEN_OT_add_shell  # noqa: E402
-from mesh_generator.skirt_generator import MESHGEN_OT_add_ruffle_skirt  # noqa: E402
 from mesh_generator.bow_generator import MESHGEN_OT_add_bow  # noqa: E402
 from mesh_generator.star_generator import MESHGEN_OT_add_star  # noqa: E402
 from mesh_generator.gem_generator import MESHGEN_OT_add_gem  # noqa: E402
 from mesh_generator.fan_generator import MESHGEN_OT_add_fan  # noqa: E402
 from mesh_generator.umbrella_generator import MESHGEN_OT_add_umbrella  # noqa: E402
 
-NEW_BUTTONS = [("meshgen.add_shell", "海螺/贝壳"), ("meshgen.add_ruffle_skirt", "褶边裙子"),
+NEW_BUTTONS = [("meshgen.add_shell", "海螺/贝壳"),
                ("meshgen.add_bow", "蝴蝶结"), ("meshgen.add_star", "多角星"),
                ("meshgen.add_gem", "宝石"), ("meshgen.add_fan", "折扇"),
                ("meshgen.add_umbrella", "雨伞")]
-PRESET_TABLES = {shell_generator: presets.PRESETS, skirt_generator: skirt_presets.PRESETS,
+PRESET_TABLES = {shell_generator: presets.PRESETS,
                  bow_generator: bow_presets.PRESETS, star_generator: star_presets.PRESETS,
                  gem_generator: gem_presets.PRESETS, fan_generator: fan_presets.PRESETS,
                  umbrella_generator: umbrella_presets.PRESETS}
@@ -126,8 +124,7 @@ def draw_sidebar(obj, mode='OBJECT'):
 def as_in_mode(obj, mode):
     """同一个物体，但看起来处于别的模式（后台模式进不了雕刻模式，只能这样模拟）。"""
     return SimpleNamespace(mode=mode, name=obj.name, type=obj.type,
-                           meshgen_shell=obj.meshgen_shell, meshgen_skirt=obj.meshgen_skirt,
-                           meshgen_frill=obj.meshgen_frill,
+                           meshgen_shell=obj.meshgen_shell,
                            meshgen_bow=obj.meshgen_bow, meshgen_star=obj.meshgen_star,
                            meshgen_gem=obj.meshgen_gem,
                            meshgen_fan=obj.meshgen_fan, meshgen_umbrella=obj.meshgen_umbrella)
@@ -235,22 +232,6 @@ SHELL_CASES = [
 # 细分级数不足 2 时，小波不会出现，面板要说明原因
 SMALL_WAVE_NOTE = "小波只出现在第二次细分之后，请把细分级数调到 2 以上"
 
-SKIRT_CASES = [
-    # (标签, 覆盖的属性, 应显示的控件, 应隐藏的控件, 其他期望)
-    # 缝线处默认继承裙身的张角：手动角度仍然显示，但灰掉
-    ("默认", {}, ("seam_follow_body", "flare_seam", "phase_small"),
-     ("seed", "tier2_scale", "tier2_phase"), dict(greyed_rows=1)),
-    ("手动缝线角度", dict(seam_follow_body=False), ("seam_follow_body", "flare_seam"), (),
-     dict(greyed_rows=0)),
-    ("无小周期", dict(waves_small=0), ("seam_follow_body",), ("phase_small",)),
-    ("只有一级细分", dict(levels=1), ("phase_small",), (), dict(notes=(SMALL_WAVE_NOTE,))),
-    ("随机起伏", dict(jitter=0.3), ("seed",), ()),
-    ("双层", dict(tiers=2), ("tier2_scale", "tier2_phase"), ("seed",)),
-    ("无小周期 + 随机 + 双层", dict(waves_small=0, jitter=0.5, tiers=2),
-     ("seed", "tier2_scale", "tier2_phase"), ("phase_small",)),
-]
-
-
 def main():
     mesh_generator.register()
     valid_icons = {it.identifier for it in
@@ -262,17 +243,6 @@ def main():
     for label, overrides, shown, hidden in SHELL_CASES:
         check_operator(rna, MESHGEN_OT_add_shell.draw, overrides, label, valid_icons,
                        shown, hidden, preset_table=table)
-    table = [(meta['label'], "meshgen.add_ruffle_skirt", meta['params'])
-             for meta in skirt_presets.PRESETS.values()]
-    rna = operator_rna("meshgen.add_ruffle_skirt")
-    for case in SKIRT_CASES:
-        label, overrides, shown, hidden = case[:4]
-        extra = dict(case[4]) if len(case) > 4 else {}
-        # 缝线处默认继承裙身的张角，此时手动角度那一行灰掉；取消继承后恢复可编辑
-        extra.setdefault("greyed_rows", 1 if overrides.get("seam_follow_body", True) else 0)
-        check_operator(rna, MESHGEN_OT_add_ruffle_skirt.draw, overrides, label, valid_icons,
-                       shown, hidden, preset_table=table, **extra)
-
     # 蝴蝶结、多角星：控件少、无分支，只验控件与预设按钮对得上
     for mod, op_cls, preset_mod, label in (
             (bow_generator, MESHGEN_OT_add_bow, bow_presets, "蝴蝶结"),
@@ -294,8 +264,6 @@ def main():
 
     assert bpy.ops.meshgen.add_shell(segments_per_turn=12, ring_segments=8) == {'FINISHED'}
     shell = bpy.context.view_layer.objects.active
-    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=12, body_rows=2) == {'FINISHED'}
-    skirt = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_bow(segments=12, rings=2) == {'FINISHED'}
     bow = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_star(points=6) == {'FINISHED'}
@@ -311,15 +279,12 @@ def main():
     check_sidebar("没有选中物体", None, valid_icons=valid_icons)
     check_sidebar("普通网格", cube, note="选中的物体不是本插件生成的", valid_icons=valid_icons)
     check_sidebar("海螺", shell, owner=shell_generator, valid_icons=valid_icons)
-    check_sidebar("裙子", skirt, owner=skirt_generator, valid_icons=valid_icons)
     check_sidebar("蝴蝶结", bow, owner=bow_generator, valid_icons=valid_icons)
     check_sidebar("多角星", star, owner=star_generator, valid_icons=valid_icons)
     check_sidebar("宝石", gem, owner=gem_generator, valid_icons=valid_icons)
     check_sidebar("折扇", fan, owner=fan_generator, valid_icons=valid_icons)
     check_sidebar("雨伞", umbrella, owner=umbrella_generator, valid_icons=valid_icons)
     check_sidebar("海螺 · 编辑模式", as_in_mode(shell, 'EDIT'), owner=shell_generator, locked=True,
-                  valid_icons=valid_icons)
-    check_sidebar("裙子 · 雕刻模式", as_in_mode(skirt, 'SCULPT'), owner=skirt_generator, locked=True,
                   valid_icons=valid_icons)
     check_sidebar("蝴蝶结 · 编辑模式", as_in_mode(bow, 'EDIT'), owner=bow_generator, locked=True,
                   valid_icons=valid_icons)
@@ -372,116 +337,6 @@ def main():
         cube.meshgen_wave.is_generated = False
         cube.meshgen_wave.wave_data = ""
         cube.meshgen_wave.one_side = False
-
-    print("== N 面板 · 边界褶边段 ==")
-    import json
-    from mesh_generator import frill_generator, frill_presets, wave_generator
-    LOOP_DATA_8 = json.dumps({"indices": list(range(1, 9)), "points": [[0, 0, 0]] * 8})
-    FRILL_HINT = "编辑模式下选中一段连续的边（Alt+点击可选一整圈），再点生成"
-    EDIT_HINT = "这个物体上还没有关联中的褶边"
-    from mesh_generator import frill_generator, frill_presets
-
-    # 物体模式：只有一句“去编辑模式”的提示，没有生成按钮
-    trace = draw_sidebar(shell, mode='OBJECT')
-    assert FRILL_HINT in trace.labels(), f"物体模式应提示去编辑模式: {trace.labels()}"
-    assert not trace.operators("meshgen.add_frill"), "物体模式不该有生成按钮"
-    print("  N 面板 [物体模式] OK  只有提示")
-
-    # 编辑模式、无关联：有生成按钮和“还没有褶边”的提示
-    trace = draw_sidebar(shell, mode='EDIT_MESH')
-    assert trace.operators("meshgen.add_frill"), "编辑模式应有生成按钮"
-    assert EDIT_HINT in trace.labels(), f"无关联时应提示: {trace.labels()}"
-    print("  N 面板 [编辑模式 · 无关联] OK  有生成按钮和提示")
-
-    # 编辑模式、有关联：预设按钮 + 参数区 + 解除按钮。
-    # 用一个没有其他生成器关联的物体（Cube），整条 trace 就只含褶边段
-    cube.meshgen_frill.is_generated = True
-    cube.meshgen_frill.loop_data = LOOP_DATA_8
-    try:
-        trace = draw_sidebar(cube, mode='EDIT_MESH')
-        validate(trace, "普通网格 · 编辑模式 · 褶边", valid_icons)
-        want = {meta['label']: {"kind": frill_generator.KIND, "preset": key}
-                for key, meta in frill_presets.PRESETS.items()}
-        have = {b.text: b.params for b in trace.operators("meshgen.apply_preset")
-                if b.params.get("kind") == frill_generator.KIND}
-        assert have == want, f"褶边预设按钮不对:\n  面板 {have}\n  预设 {want}"
-        assert trace.operators("meshgen.detach_frill"), "应有关联中的解除按钮"
-        assert trace.operators("meshgen.delete_frill"), "应有删除褶边按钮"
-        legal = {p.identifier for p in cube.meshgen_frill.bl_rna.properties} - {"rna_type", "name"}
-        props = set(trace.props())
-        assert props <= legal, f"褶边参数引用了不存在的属性: {sorted(props - legal)}"
-        note = "上限：大周期 8，小周期 16（每级 2 倍细分）"
-        assert note in trace.labels(), f"应显示周期上限: {trace.labels()}"
-        # 8 点环是偶数：选了全四边就不该出现“只能按三角+四边生成”的提示
-        odd_hint = [t for t in trace.labels() if "全四边需要偶数" in t]
-        assert not odd_hint, f"偶数环不该提示退回三角: {odd_hint}"
-        print(f"  N 面板 [编辑模式 · 有关联] OK  参数 {len(props)} 项，预设 {len(want)} 个")
-    finally:
-        cube.meshgen_frill.is_generated = False
-        cube.meshgen_frill.loop_data = ""
-        cube.meshgen_frill.subdiv = 2
-        cube.meshgen_frill.transition = 'QUAD'
-
-    # 奇数边界点数 + 全四边：必须提示只能按三角 + 四边生成
-    cube.meshgen_frill.is_generated = True
-    cube.meshgen_frill.transition = 'QUAD'
-    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 8)),
-                                               "points": [[0, 0, 0]] * 7})
-    try:
-        trace = draw_sidebar(cube, mode='EDIT_MESH')
-        validate(trace, "普通网格 · 编辑模式 · 奇数边界", valid_icons)
-        hint = [t for t in trace.labels() if "全四边需要偶数" in t]
-        assert hint, f"奇数边界 + 全四边应给出提示: {trace.labels()}"
-        print(f"  N 面板 [奇数边界 + 全四边] OK  提示：{hint[0]}")
-    finally:
-        cube.meshgen_frill.is_generated = False
-        cube.meshgen_frill.loop_data = ""
-        cube.meshgen_frill.transition = 'QUAD'
-
-    # 全四边 + 细分倍数 > 2：提示全四边只能用 2 倍
-    cube.meshgen_frill.is_generated = True
-    cube.meshgen_frill.transition = 'QUAD'
-    cube.meshgen_frill.subdiv = 4
-    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 9)),
-                                               "points": [[0, 0, 0]] * 8})
-    try:
-        trace = draw_sidebar(cube, mode='EDIT_MESH')
-        validate(trace, "普通网格 · 编辑模式 · 倍数冲突", valid_icons)
-        hint = [t for t in trace.labels() if "全四边只能用 2 倍" in t]
-        assert hint, f"全四边 + 4 倍应提示只能用 2 倍: {trace.labels()}"
-        print(f"  N 面板 [全四边 + 4 倍] OK  提示：{hint[0]}")
-    finally:
-        cube.meshgen_frill.is_generated = False
-        cube.meshgen_frill.loop_data = ""
-        cube.meshgen_frill.subdiv = 2
-
-    # 开链：不显示全四边选项带来的误导，提示两端自由
-    cube.meshgen_frill.is_generated = True
-    cube.meshgen_frill.loop_data = json.dumps({"indices": list(range(1, 9)),
-                                               "points": [[0, 0, 0]] * 8,
-                                               "closed": False})
-    try:
-        trace = draw_sidebar(cube, mode='EDIT_MESH')
-        validate(trace, "普通网格 · 编辑模式 · 开链", valid_icons)
-        hint = [t for t in trace.labels() if "两端自由" in t]
-        assert hint, f"开链应提示两端自由: {trace.labels()}"
-        print(f"  N 面板 [开链] OK  提示：{hint[0]}")
-    finally:
-        cube.meshgen_frill.is_generated = False
-        cube.meshgen_frill.loop_data = ""
-
-    # 关联中但失效：显示出错原因
-    cube.meshgen_frill.is_generated = True
-    cube.meshgen_frill.loop_data = LOOP_DATA_8
-    cube.meshgen_frill.rebuild_error = "测试错误：原网格顶点位置已变化"
-    try:
-        trace = draw_sidebar(cube, mode='EDIT_MESH')
-        assert cube.meshgen_frill.rebuild_error in trace.labels(), "应显示失效原因"
-        print("  N 面板 [关联已失效] OK  显示失效原因")
-    finally:
-        cube.meshgen_frill.is_generated = False
-        cube.meshgen_frill.loop_data = ""
-        cube.meshgen_frill.rebuild_error = ""
 
     settings = shell.meshgen_shell
     settings.rebuild_error = "测试错误：网格带形态键"

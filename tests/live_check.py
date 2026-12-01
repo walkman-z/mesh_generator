@@ -24,12 +24,13 @@ sys.path.insert(0, WS)
 import bpy  # noqa: E402
 
 import mesh_generator  # noqa: E402
-from mesh_generator import (live, panels, presets, ruffle_math, shell_generator,  # noqa: E402
-                            shell_math, skirt_generator, skirt_presets)
-from mesh_generator.ruffle_math import RuffleParams  # noqa: E402
+from mesh_generator import (bow_generator, bow_presets, live, panels, presets,  # noqa: E402
+                            shell_generator, shell_math)
+from mesh_generator import bow_math  # noqa: E402
+from mesh_generator.bow_math import BowParams  # noqa: E402
 from mesh_generator.shell_math import ShellParams  # noqa: E402
 
-ATTRS = (shell_generator.SETTINGS, skirt_generator.SETTINGS)
+ATTRS = (shell_generator.SETTINGS, bow_generator.SETTINGS)
 
 # module：生成器模块；params：纯数据参数类；build / count：数学层的生成与顶点数估算；
 # op：新建算子；presets：预设表；low_res：测试用的低细分；
@@ -53,27 +54,25 @@ SHELL = Generator(
     resolution=("ring_segments", 16), probe=("growth", 1.77),
 )
 
-SKIRT = Generator(
-    "裙子", skirt_generator, RuffleParams, skirt_generator._build, ruffle_math.count_vertices,
-    lambda: bpy.ops.meshgen.add_ruffle_skirt, skirt_presets.PRESETS,
-    low_res=dict(base_segments=12, body_rows=2, rows_per_level=1),
-    manual=dict(waist_radius=0.5, hem_radius=1.2, skirt_length=0.9, waistband_height=0.25,
-                flare_power=1.3, body_rows=3, base_segments=16, transition='QUAD',
-                scale=1.5, smooth_shade=False, seam_follow_body=False,   # 裙身 / 细分 / 显示：套预设时应保持
-                ruffle_width=0.2, waves_big=5, tiers=2, levels=1),   # 褶边形状：套预设时应回到默认
-    varied=dict(waist_radius=0.5, hem_radius=1.2, skirt_length=0.9, waistband_height=0.25,
-                flare_power=1.3, body_rows=3, base_segments=16, levels=3, rows_per_level=2,
-                ruffle_width=0.6, flare_seam=60.0, flare_edge=50.0, row_bias=1.5,
-                transition='QUAD', waves_big=8, amp_big=0.2, phase_big=10.0, big_power=1.1,
-                waves_small=0, amp_small=0.08, phase_small=5.0, jitter=0.3, seam_follow_body=False,
-                seed=7, tiers=2, tier2_scale=1.8, tier2_phase=45.0, smooth_shade=False, scale=1.5),
-    resolution=("rows_per_level", 4), probe=("ruffle_width", 0.77),
+BOW = Generator(
+    "蝴蝶结", bow_generator, BowParams, bow_math.build_bow, bow_math.count_vertices,
+    lambda: bpy.ops.meshgen.add_bow, bow_presets.PRESETS,
+    low_res=dict(segments=10, rings=2),
+    manual=dict(scale=1.5,                    # 缩放：套预设时应保持
+                loop_length=1.1, loop_width=0.6, knot_width=0.3),   # 形状：套预设时应回到默认
+    varied=dict(loop_length=1.2, loop_width=0.7, loop_spread=20.0, loop_round=0.8,
+                loop_neck=0.5, loop_lift=0.3, loop_curl=0.2, loop_stand=0.1,
+                petal_top=1.0, thickness=0.05, crown=0.2,
+                tail_length=1.5, tail_width=0.3, tail_spread=30.0, tail_notch=0.2,
+                tail_curl=0.3, knot_width=0.35, knot_height=0.3, knot_depth=0.2,
+                segments=10, rings=2, scale=1.5),
+    resolution=("rings", 16), probe=("loop_width", 0.63),
 )
 
 # 细分高到远超顶点上限的参数，用来确认“新建”会直接拒绝
 CRAZY = {
     id(shell_generator): dict(ring_segments=128, segments_per_turn=2000, n_turns=100.0),
-    id(skirt_generator): dict(base_segments=1024, body_rows=1, levels=5, rows_per_level=32, tiers=2),
+    id(bow_generator): dict(segments=50000, rings=16),
 }
 
 
@@ -146,8 +145,11 @@ def assert_mesh(obj, gen):
             f"[{gen.label}] 顶点 {v.index} 的位置与当前参数不符"
     for poly, face in zip(mesh.polygons, faces):
         assert tuple(poly.vertices) == tuple(face), f"[{gen.label}] 面 {poly.index} 的顶点顺序不符"
-    want_smooth = settings_of(obj, gen).smooth_shade
-    assert all(p.use_smooth == want_smooth for p in mesh.polygons), f"[{gen.label}] 平滑着色不符"
+    # 只有部分生成器有“平滑着色”参数（蝴蝶结没有）
+    settings_now = settings_of(obj, gen)
+    if hasattr(settings_now, "smooth_shade"):
+        want_smooth = settings_now.smooth_shade
+        assert all(p.use_smooth == want_smooth for p in mesh.polygons),             f"[{gen.label}] 平滑着色不符"
     return len(verts)
 
 
@@ -165,65 +167,13 @@ def change(obj, gen, name, value):
 
 
 def expected_after_preset(settings, preset_params, kept):
-    """套用预设后每个参数应有的值：默认值为底，保持项取套用前的值，再写入预设列出的项。
-
-    周期数还要受当前基础段数允许的上限约束：参数组里存的必须已经压到上限
-    （面板显示的就是存的值，不能显示一个超限的数、实际生效的却是另一个）。
-    """
+    """套用预设后每个参数应有的值：默认值为底，保持项取套用前的值，
+    再写入预设列出的项。"""
     properties = settings.bl_rna.properties
     want = {name: kept[name] if name in kept else properties[name].default
             for name in live.names(settings)}
     want.update(preset_params)
-    if "waves_big" in want:
-        big_max, small_max = ruffle_math.wave_limits(settings.base_segments, settings.transition)
-        want["waves_big"] = min(want["waves_big"], big_max)
-        want["waves_small"] = min(want["waves_small"], small_max)
     return want
-
-
-def check_wave_limits():
-    """周期数取任意整数都有效，只有上限。超过上限会被压回上限；上限随基础段数、过渡带变。"""
-    print("== 周期数的上限 ==")
-    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=24, body_rows=2) == {'FINISHED'}
-    obj = active()
-    s = settings_of(obj, SKIRT)
-    change(obj, SKIRT, "waves_big", 23)            # 23 不是 48 的约数，以前会被吸到别的数上
-    for name, value, cap in (("waves_big", 25, 24), ("waves_big", 999, 24),
-                             ("waves_small", 49, 48), ("waves_small", 999, 48)):
-        setattr(s, name, value)                     # 超过上限：压回上限
-        assert getattr(s, name) == cap, f"{name} 设为 {value} 后应为 {cap}，实际是 {getattr(s, name)}"
-        assert_mesh(obj, SKIRT)
-    change(obj, SKIRT, "base_segments", 16)         # 基础段数变小：上限跟着变小，已存的周期数被压下来
-    assert (s.waves_big, s.waves_small) == (16, 32), \
-        f"基础段数改成 16 后周期数应压到 16 / 32，实际是 {s.waves_big} / {s.waves_small}"
-    change(obj, SKIRT, "base_segments", 40)         # 上限变大：已有的值不跟着变
-    assert (s.waves_big, s.waves_small) == (16, 32)
-    change(obj, SKIRT, "transition", 'QUAD')
-    change(obj, SKIRT, "base_segments", 17)         # 全四边：17 被补成 18，上限是 18 / 36
-    assert ruffle_math.wave_limits(s.base_segments, s.transition) == (18, 36)
-    change(obj, SKIRT, "waves_big", 18)
-    change(obj, SKIRT, "transition", 'TRI')         # 改回三角过渡带：17 个顶点，18 超限，压到 17
-    assert (s.waves_big, s.waves_small) == (17, 32), \
-        f"过渡带改回后大周期应压到 17，实际是 {s.waves_big} / {s.waves_small}"
-    assert_mesh(obj, SKIRT)
-    change(obj, SKIRT, "base_segments", 12)         # 上限变成 12 / 24
-    assert bpy.ops.meshgen.apply_preset(kind='SKIRT', preset='FINE') == {'FINISHED'}   # 预设里是大周期 16
-    assert (s.waves_big, s.waves_small) == (12, 24), \
-        f"预设里的周期数超过上限时应按上限计，实际是 {s.waves_big} / {s.waves_small}"
-    assert_mesh(obj, SKIRT)
-    # 用超限的周期数新建：按上限计。面板上的调整不会给出超限值，但 F9 重做、
-    # 脚本调用或读旧文件都可能带来超限值，新建不能因此失败。
-    # 主防线是参数组属性的回调（写入超限值的那一刻就被压回），execute 里的
-    # clamp_waves 只是保底；断言落在“参数组里存的必须是压过的值”。
-    objects = set(bpy.data.objects)
-    assert bpy.ops.meshgen.add_ruffle_skirt(base_segments=24, body_rows=2,
-                                           waves_big=30, waves_small=60) == {'FINISHED'}
-    s = settings_of(active(), SKIRT)
-    assert (s.waves_big, s.waves_small) == (24, 48), \
-        f"新建时超限的周期数应压到上限 24 / 48，参数组里存的是 {s.waves_big} / {s.waves_small}"
-    assert_mesh(active(), SKIRT)
-    assert len(bpy.data.objects) == len(objects) + 1, "新建应恰好添加一个物体"
-    print("  任意整数都有效；超过上限压回上限；上限随基础段数、过渡带变；预设里的周期数超限时同样处理")
 
 
 def run(gen):
@@ -335,7 +285,9 @@ def run(gen):
         setattr(settings, name, bigger)
     finally:
         live.VERTEX_LIMIT = real_limit
-    assert len(obj.data.vertices) == count, f"[{label}] 细分过高时不应改动网格"
+    assert len(obj.data.vertices) == count, (
+        f"[{label}] 细分过高时不应改动网格"
+        f"（{name}: {old} -> {bigger}，当前 {len(obj.data.vertices)} 顶点，上限曾被压到 {count}）")
     assert "顶点数" in settings.rebuild_error, f"[{label}] 应写明因为顶点数超限而拒绝：{settings.rebuild_error}"
     change(obj, gen, name, old)
     objects, meshes = set(bpy.data.objects), len(bpy.data.meshes)
@@ -355,18 +307,18 @@ def check_wrong_targets(generated):
     cube = bpy.data.objects["Cube"]
     activate(cube)
     verts = len(cube.data.vertices)
-    for kind, preset in (('SHELL', 'TURBO'), ('SKIRT', 'SINGLE')):
+    for kind, preset in (('SHELL', 'TURBO'), ('BOW', 'CLASSIC')):
         assert bpy.ops.meshgen.apply_preset(kind=kind, preset=preset) == {'CANCELLED'}, \
             f"对普通网格套 {kind} 预设应被拒绝"
     assert bpy.ops.meshgen.detach() == {'CANCELLED'}
     assert len(cube.data.vertices) == verts
     assert live.settings_attr(cube, *ATTRS) is None and panels._owner(cube) is None
-    assert not cube.meshgen_shell.is_generated and not cube.meshgen_skirt.is_generated
+    assert not cube.meshgen_shell.is_generated and not cube.meshgen_bow.is_generated
 
     activate(generated)
     count = len(generated.data.vertices)
-    other = 'SKIRT' if live.settings_attr(generated, *ATTRS) == shell_generator.SETTINGS else 'SHELL'
-    assert bpy.ops.meshgen.apply_preset(kind=other, preset='SINGLE') == {'CANCELLED'}
+    other = 'BOW' if live.settings_attr(generated, *ATTRS) == shell_generator.SETTINGS else 'SHELL'
+    assert bpy.ops.meshgen.apply_preset(kind=other, preset='TURBO' if other == 'SHELL' else 'CLASSIC') == {'CANCELLED'}
     assert len(generated.data.vertices) == count
 
     activate(None)
@@ -443,18 +395,17 @@ def check_register_cycle():
         mesh_generator.unregister()
         mesh_generator.register()
     assert bpy.types.VIEW3D_PT_mesh_generator.is_registered, "N 面板没有注册"
-    assert bpy.ops.meshgen.add_ruffle_skirt(**SKIRT.low_res) == {'FINISHED'}
-    change(active(), SKIRT, "ruffle_width", 0.66)
+    assert bpy.ops.meshgen.add_bow(**BOW.low_res) == {'FINISHED'}
+    change(active(), BOW, "loop_width", 0.66)
     print("  两次注销重注册后：N 面板在，新建和实时重建都正常")
 
 
 def main():
     mesh_generator.register()
     shell = run(SHELL)
-    skirt = run(SKIRT)
-    names = [(SHELL, shell.name), (SKIRT, skirt.name)]
+    bow = run(BOW)
+    names = [(SHELL, shell.name), (BOW, bow.name)]
 
-    check_wave_limits()
     check_wrong_targets(shell)
     check_undo(SHELL, names[0][1])
     check_save_reload(names)

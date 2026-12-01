@@ -418,90 +418,108 @@ def points_for(n_points, params, closed):
     return list(zip(xs, ys))
 
 
-def square_corners(params, nb, bounds):
+def square_corners(params, nb, bounds, closed=False):
     """方波的**转折点折线** [(x, y)]，x 横向比例、y 归一化高度。
 
-    一个周期 = 峰段 + 谷段，形状是：
+    一个周期（峰段 + 谷段）的构成：:
 
         峰平台 ──┐
-                 ╲
-                  ╲____ 谷平台
-                       ╲
-                        └── 下一个峰平台
+                 ╲   ← 斜折痕
+                  ╲__┴── 谷平台
+                        ╲
+                         └── 下一个峰
 
-    **饱满度控制顶部平台的横向宽度**：
-    - 1.0：峰平台占满自己的段（纯方波，折痕竖直）；
-    - 越大：峰平台越宽（伸进谷段的地盘），谷平台相应变窄，
-      两侧形成斜折痕 —— 上宽下窄的倒梯形。
+    **饱满度**（与正弦波同一套语义：峰绕自己中心缩放）：
+    - 1.0  → 峰占周期 50%、谷占 50%、无斜边 = **纯方波**；
+    - 调大 → 峰平台横向吃掉更多周期（→92%），谷被挤到 →8%，中间出现斜折痕；
+    - 调小 → 峰平台变窄（→8%），谷变宽。
 
-    形状只由这里决定，与布点无关。
+    份额随饱满度**连续**变化（不是分段跳变），所以 2 / 4 / 8 各不相同。
     """
-    # 与正弦波同一套机制：**波峰的两个转折点以峰中心为原点缩放**。
-    # t = 0 时（饱满度 1.0）平台正好占满自己的段、折痕竖直 → 纯方波。
-    # t 增大：顶部平台按 (1+0.35t) 变宽，底部平台按 (1-0.55t) 变窄，
-    # 两者之差由两侧斜折痕平分 —— 得到“上宽下窄”的倒梯形。
-    t = 1.0 - 1.0 / max(params.bulge, 1.0)     # 0 在 1.0，趋近 1 在很大
-    grow_top = 0.35 * t
+    bulge = max(params.bulge, 0.05)
+    if bulge >= 1.0:
+        w = (bulge - 1.0) / bulge            # 0..1，平滑趋近 1
+    else:
+        w = -(1.0 - bulge)                    # 负值：朝“变窄”方向
+
+    # 峰平台占**周期**的份额。0.5 ± 0.42 → 0.92 / 0.08
+    t_frac = 0.50 + 0.42 * w
+    # 剩余份额在“谷平台”和“两侧斜边”之间分：
+    # 偏离纯方波越多，斜边占比越大（纯方波时斜边为 0，谷吃满剩余）
+    rest = 1.0 - t_frac
+    c_frac = min(rest * 0.5, rest * 0.55 * abs(w))   # 单侧斜边
+    b_frac = max(0.0, rest - 2.0 * c_frac)           # 谷平台
 
     pts = []
-    i = 0
-    x_start = bounds[0][0]
-    while i < nb:
-        a, b = bounds[i]
-        span = b - a
-        A = params.amplitude * _seg_amp(i, nb, params)
-        sgn = 1.0 if i % 2 == 0 else -1.0
-        y = sgn * A
+    for seg in range(nb):
+        a, b = bounds[seg]
+        A = params.amplitude * _seg_amp(seg, nb, params)
+        sign = 1.0 if seg % 2 == 0 else -1.0
+        y = sign * A
 
-        if i + 1 >= nb:
-            # 开链奇数段：最后一段单独收尾，没有配对的谷段
-            pts.append((x_start, y))
+        if seg + 1 >= nb:
+            # 最后一段（开链奇数段数时）：直接一条水平线收尾
+            pts.append((a, y))
             pts.append((b, y))
             break
 
-        a2, b2 = bounds[i + 1]
-        span2 = b2 - a2
-        A2 = params.amplitude * _seg_amp(i + 1, nb, params)
-        sgn2 = 1.0 if (i + 1) % 2 == 0 else -1.0
-        y2 = sgn2 * A2
+        nxt = bounds[seg + 1]
+        A2 = params.amplitude * _seg_amp(seg + 1, nb, params)
+        y2 = -sign * A2
 
-        half = span * 0.5                     # 峰段半宽
-        # **波峰的两个转折点以峰中心为原点向外缩放**（与正弦波同一套做法）。
-        # 平台两端各向外推 half*grow_top，谷底平台保持不动，
-        # 于是折痕从“推出去的上缘”斜着落回谷底 —— 上宽下窄的倒梯形。
-        # 推出去的部分会探进相邻段（正弦波饱满度大时也是这样，属预期行为）。
-        dist = half * grow_top
-        T = span + 2.0 * dist                 # 峰平台宽度（变宽）
-        B = span2                             # 谷平台宽度（不变）
+        P = nxt[1] - a                        # 本周期的横向宽度
+        T, C, B = P * t_frac, P * c_frac, P * b_frac
+        cx = (a + b) * 0.5                    # 峰段中心（绕它缩放）
+        x0 = cx - T * 0.5                     # 峰平台起点
+        x1 = x0 + T                           # 峰平台终点
+        x2 = x1 + C                           # 斜边落回谷底
+        x3 = x2 + B                           # 谷平台终点
 
-        # 峰平台以段中心为中心向外扩：左端 a - dist、右端 b + dist
-        pts.append((a - dist, y))             # 峰平台起点（向左探出）
-        pts.append((b + dist, y))             # 峰平台终点（向右探出）
-        pts.append((b, y2))                   # 斜折痕落回谷底（谷段起点）
-        pts.append((b + B, y2))               # 谷平台终点
-        x_start = b2
-        i += 2
+        pts.append((x0, y))
+        pts.append((x1, y))
+        pts.append((x2, y2))
+        pts.append((x3, y2))
 
+    if not closed and pts:
+        lo = min(p[0] for p in pts)
+        hi = max(p[0] for p in pts)
+        if lo < 0.0 or hi > 1.0:
+            # 开链：溢出的部分等比压回 [0,1]，形状比例保持不变
+            span = hi - lo
+            if span > 1e-9:
+                pts = [((x - lo) / span, y) for x, y in pts]
     return pts
 
 
 def _square_points(n_points, params, closed, nb, bounds, edge_len):
-    """方波布点：**转折点必须落在顶点上**，其余按弧长补。
+    """方波布点：**转折点必须落在顶点上**，其余按开关决定怎么补。
 
-    顶点不能新增，所以“均匀”只能靠重排横向位置。转折点（平台端点、
-    折痕底端）先各占一个顶点，保证棱角不被切掉；剩下的顶点按各段
-    弧长比例分配、段内等分。
+    - `even_arc` 开：补点按**弧长**比例分配 → 三维间距均匀，
+      竖直折痕（弧长很长）也会分到点；
+    - `even_arc` 关：补点按**横向宽度**分配 → 横向等距，
+      竖直折痕横向宽为 0，因此只有两端转折点、中间不补点。
+
+    转折点始终占用顶点（棱角不能被切掉），所以两种模式下形状一致，
+    只有点密度分布不同。
     """
-    pts = square_corners(params, nb, bounds)
+    pts = square_corners(params, nb, bounds, closed)
     if len(pts) < 2:
         return [(0.0, 0.0)] * n_points
 
-    # 累计弧长（含竖直折痕，所以振幅大时折痕上也会分到点）
+    # 每段的权重：均分开按弧长，均分关按横向宽度
+    if params.even_arc:
+        lens = []
+        for i in range(len(pts) - 1):
+            dx = (pts[i + 1][0] - pts[i][0]) * edge_len
+            dy = pts[i + 1][1] - pts[i][1]
+            lens.append(math.hypot(dx, dy))
+    else:
+        lens = [abs(pts[i + 1][0] - pts[i][0]) * edge_len
+                for i in range(len(pts) - 1)]
+
     cum = [0.0]
-    for i in range(len(pts) - 1):
-        dx = (pts[i + 1][0] - pts[i][0]) * edge_len
-        dy = pts[i + 1][1] - pts[i][1]
-        cum.append(cum[-1] + math.hypot(dx, dy))
+    for L in lens:
+        cum.append(cum[-1] + L)
 
     n_corner = len(pts)
     if n_corner >= n_points:
@@ -510,7 +528,6 @@ def _square_points(n_points, params, closed, nb, bounds, edge_len):
         sel = [pts[i] for i in idx]
     else:
         spare = n_points - n_corner
-        lens = [cum[i + 1] - cum[i] for i in range(n_corner - 1)]
         tot = sum(lens) or 1.0
         alloc = [int(spare * L / tot) for L in lens]
         diff = spare - sum(alloc)
@@ -528,15 +545,12 @@ def _square_points(n_points, params, closed, nb, bounds, edge_len):
 
         sel = [pts[0]]
         for i in range(n_corner - 1):
-            a0, b0 = cum[i], cum[i + 1]
             n_fill = alloc[i]
             for t in range(1, n_fill + 1):
-                target = a0 + (b0 - a0) * t / (n_fill + 1)
-                # 在折线上定位并插值
-                lo, hi = i, i + 1
-                frac = (target - a0) / (b0 - a0) if b0 > a0 else 0.0
-                sel.append((pts[lo][0] + (pts[hi][0] - pts[lo][0]) * frac,
-                            pts[lo][1] + (pts[hi][1] - pts[lo][1]) * frac))
+                f = t / (n_fill + 1)
+                # 段内是直线段，按比例插值即可（权重已决定“等分”的度量）
+                sel.append((pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f,
+                            pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f))
             sel.append(pts[i + 1])
 
     out = []

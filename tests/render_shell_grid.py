@@ -1,6 +1,6 @@
 """调参用：把多组参数的海螺排成一行渲染成一张实体着色图，便于对比。
 
-用法同 render_skirt.py。默认渲染 presets.py 里的全部预设；
+默认渲染 presets.py 里的全部预设；
 把 USE_PRESETS 改成 False 则渲染下面 VARIANTS 里的参数（只写与默认值不同的项）。
 输出 renders/shell_grid.png。
 """
