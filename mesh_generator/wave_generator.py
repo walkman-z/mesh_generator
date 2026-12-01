@@ -67,6 +67,11 @@ def wave_props(update=None):
             description="把推出的方向反过来", **options),
         'phase': FloatProperty(
             name="相位 (°)", default=_D.phase, min=-360.0, max=360.0, **options),
+        'even_arc': BoolProperty(
+            name="点按弧长均分", default=_D.even_arc,
+            description="开启：顶点沿波形曲线等距分布，振幅大时峰谷之间也有点，"
+                        "展开 UV 不会拉伸（代价是横向间距不再相等）。"
+                        "关闭：顶点横向严格等距，但振幅大时点会集中在峰顶", **options),
 
         # --- 渐变（从边的一端到另一端，起点固定 1 倍、终点是这里填的倍数）---
         'width_end': FloatProperty(
@@ -275,7 +280,8 @@ def apply_wave(obj, settings, bm=None):
 
     params = WaveParams()
     for name in WaveParams.__slots__:
-        setattr(params, name, getattr(settings, name))
+        if not name.startswith('_'):
+            setattr(params, name, getattr(settings, name))
 
     me = obj.data
     in_edit = obj.mode == 'EDIT'
@@ -328,7 +334,9 @@ def apply_wave(obj, settings, bm=None):
         with live.suspended():
             settings.wave_data = json.dumps(data)
 
-    # 每个顶点的 (切向位移比例, 法向位移)
+    # 每个顶点的 (切向位移比例, 法向位移)。
+    # 等弧长重采样要知道这条边多长（法向是绝对长度、切向是比例）。
+    params._edge_len = edge_len
     moves = wave_math.points_for(len(verts), params, closed)
     for v, base, (dup, dnorm), tdir, ndir in zip(verts, points, moves, tangents,
                                                  normals_dirs):
@@ -405,7 +413,8 @@ class MESHGEN_OT_wave_edges(Operator):
                                              "order": list(indices),
                                              "total": len(bm.verts)})
             for name in WaveParams.__slots__:
-                setattr(settings, name, getattr(self, name))
+                if not name.startswith('_'):
+                    setattr(settings, name, getattr(self, name))
             settings.is_generated = True
 
         # 挂起期间 _changed 不会跑，所以这里在同一个 bmesh 会话里手动推一次，
@@ -533,6 +542,7 @@ def draw_params(layout, s):
     if s.one_side:
         layout.prop(s, "flip")
     layout.prop(s, "phase")
+    layout.prop(s, "even_arc")
 
     layout.separator()
     layout.label(text="随机起伏", icon='RNDCURVE')

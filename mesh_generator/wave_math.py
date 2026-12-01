@@ -32,6 +32,8 @@ class WaveParams:
         'width_end', 'amp_end', 'count_end', 'reverse_gradient',
         'jitter', 'seed',
         'shape',
+        '_edge_len',       # 这条边的实际长度，等弧长重采样用（非面板参数）
+        'even_arc',        # 是否按弧长均分顶点
     )
 
     def __init__(self):
@@ -63,6 +65,14 @@ class WaveParams:
 
         # 波形：'SINE' = 正弦；'SQUARE' = 方形（平台 + 陡直折痕）
         self.shape = 'SINE'
+
+        # 这条边的实际长度（Blender 单位）。法向位移是绝对长度、
+        # 横向位移是占边长的比例，两者只有在知道边长时才能合成弧长。
+        self._edge_len = 0.0
+
+        # 按弧长均分顶点：振幅大时参数等分会让点挤在峰顶、波峰波谷之间空荡，
+        # 展开 UV 会拉伸。开启后点沿曲线真实等距（代价：横向间距不再相等）。
+        self.even_arc = True
 
 
 def bump_count(params, closed):
@@ -161,7 +171,7 @@ def _grade(t, end, reverse):
     return 1.0 + (end - 1.0) * x
 
 
-def transform(u, params, n_bumps, bounds=None, local=None):
+def transform(u, params, n_bumps, bounds=None, local=None, seg=None):
     """u 是横向位置，n_bumps 是实际段数（由调用方按闭/开链决定）。
 
     bounds/local 可由调用方直接给出（段宽渐变时段的边界不再等分）。
@@ -185,9 +195,10 @@ def transform(u, params, n_bumps, bounds=None, local=None):
     else:
         a, b = bounds
         span = b - a
-        # seg 由调用方用 bounds 索引决定；这里只用来判断峰/谷
-        seg = next(i for i, (x, y) in enumerate(segment_bounds(params, n_bumps))
-                   if x <= u < y or i == n_bumps - 1)
+        # 段号由调用方给出（_locate 已经定位过）；没给就按等宽段近似。
+        # 以前这里每次重算 segment_bounds 并线性扫描，重采样时会被调用上千次。
+        if seg is None:
+            seg = min(int(u * n_bumps), n_bumps - 1)
 
     # 中段 [c-half_m, c+half_m]，其余是过渡
     half_m = mw * 0.5
@@ -215,6 +226,95 @@ def transform(u, params, n_bumps, bounds=None, local=None):
     return u_new, wave_value(local, seg, params)
 
 
+def _locate(u, bounds):
+    """u 落在第几段、段内比例多少。bounds 升序且相邻不重叠。"""
+    lo, hi = 0, len(bounds) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if bounds[mid][0] <= u:
+            lo = mid
+        else:
+            hi = mid - 1
+    a, b = bounds[lo]
+    span = b - a
+    local = (u - a) / span if span > 1e-12 else 0.0
+    return lo, min(max(local, 0.0), 1.0)
+
+
+def _curve_point(u0, params, nb, bounds, rev, closed):
+    """参数位置 u0 处，波形把点推到的**绝对横向位置** x 与法向位移 y。
+
+    x 是相对这条边起点的比例（可以越出 0..1，那是饱满度的“伸出段外”）。
+    """
+    u = u0 + params.phase / 360.0
+    wrapped = u % 1.0
+    if not closed and wrapped == 0.0 and u > 0.0:
+        # 开链末端不要折回起点：它属于最后一段
+        u = 1.0
+    else:
+        u = wrapped
+
+    seg, local = _locate(u, bounds)
+    u_new, y_local = transform(u, params, nb, bounds=bounds[seg], local=local,
+                               seg=seg)
+    seg_t = seg / max(1, nb - 1) if nb > 1 else 0.0
+    amp = params.amplitude * _grade(seg_t, params.amp_end, rev) * amp_jitter(seg, params)
+    return u0 + (u_new - u), _apply_mode(y_local, params) * amp
+
+
+def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len):
+    """沿波形曲线按**等弧长**取 n_points 个点，返回 [(x, y)]。
+
+    顶点只能沿边滑动、不能新增，所以“点均匀”只能是重排它们的横向位置：
+    先细采样整条曲线，累计弧长，再按等分弧长反查位置。
+
+    切向与法向是正交的，所以相邻两点的三维距离就是
+    `hypot(Δx·边长, Δy)`——不需要额外的几何信息。
+    """
+    # 采样密度：要跟着**振幅/边长的比例**走——起伏越大、曲线越弯，
+    # 弧长在参数上的分布越不均匀，采样太稀会把长段切歪。
+    # 上限防止顶点很多时变慢。
+    # 采样点必须落在**曲线**上，而曲线在峰顶附近参数密度极高（振幅越大越尖），
+    # 均匀取参数会把峰顶切掉。所以按“每段至少多少个采样点”来定密度，
+    # 再设一个总上限防止顶点很多时变慢。
+    bend = abs(params.amplitude) / max(edge_len, 1e-6)
+    M = int(max(600, n_points * 6, nb * 120 * (1.0 + 6.0 * bend)))
+    M = min(M, 20000)
+    xs = [0.0] * (M + 1)
+    ys = [0.0] * (M + 1)
+    for i in range(M + 1):
+        xs[i], ys[i] = _curve_point(i / M, params, nb, bounds, rev, closed)
+
+    cum = [0.0] * (M + 1)
+    for i in range(M):
+        dx = (xs[i + 1] - xs[i]) * edge_len
+        dy = ys[i + 1] - ys[i]
+        cum[i + 1] = cum[i] + math.hypot(dx, dy)
+    total = cum[M]
+
+    if total <= 1e-12:
+        return [(xs[i * M // max(1, n_points - 1)], ys[i * M // max(1, n_points - 1)])
+                for i in range(n_points)]
+
+    # 开链：首尾正好落在曲线两端；环形：n 段等分，首尾自动接上
+    step = total / (n_points if closed else max(1, n_points - 1))
+    out = []
+    j = 0
+    for k in range(n_points):
+        target = step * k
+        while j < M and cum[j + 1] < target:
+            j += 1
+        if j >= M:
+            x, y = xs[M], ys[M]
+        else:
+            seg_len = cum[j + 1] - cum[j]
+            t = (target - cum[j]) / seg_len if seg_len > 1e-12 else 0.0
+            x = xs[j] + (xs[j + 1] - xs[j]) * t
+            y = ys[j] + (ys[j + 1] - ys[j]) * t
+        out.append((x, y))
+    return out
+
+
 def _apply_mode(y, params):
     """把 [−1,1] 的波形按模式映射成位移系数。"""
     if params.one_side:
@@ -224,60 +324,46 @@ def _apply_mode(y, params):
 
 
 def points_for(n_points, params, closed):
-    """给一排 n 个顶点算出 (切向位移比例, 法向位移)。
+    """给一排 n 个顶点算出 (沿边滑动比例, 法向位移)。
+
+    顶点按**弧长**均匀分布，而不是按参数位置均匀分布。
+    原因：振幅一大，参数等分的点在波峰附近会挤成一堆、波峰到波谷之间
+    却没几个点，展开 UV 时会严重拉伸。按弧长等分则每一段长度相同。
 
     做法：
-    1. **段宽**按 width_end 渐变分配（一端窄、一端宽）；
-    2. 每个顶点按 u0 找到它落在哪一段、段内比例多少；
-    3. 段内做中段缩放（饱满度）得到新的横向位置；
-    4. **振幅**按 amp_end 渐变（该点所在位置的振幅倍数）；
-    5. **点数**按 count_end 渐变：在对点数密度高的那一端，把段内的
-       参数分布也拉伸（等价于让那端分到更多顶点）。
+    1. 先用参数等分算出一条连续曲线（波形、饱满度、渐变、随机都在里面）；
+    2. 沿这条曲线累计弧长，按等分弧长反查参数位置；
+    3. 返回每个顶点相对**原始**位置的位移。
 
-    - 切向位移比例：顶点沿边要滑动的距离（占整条边长度的比例）。
-    - 法向位移：沿边法向推出去的距离（已乘振幅）。
+    顶点只能滑动不能新增，所以要“均匀”只能重排横向位置。
+    “沿边滑动”这一项因此可能不再接近 0（振幅大时本来就必须滑动才均匀）。
     """
     if n_points <= 0:
         return []
     nb = bump_count(params, closed)
-    amps = params.amplitude
     bounds = segment_bounds(params, nb)
     rev = params.reverse_gradient
+    edge_len = params._edge_len if params._edge_len else 1.0
 
-    out = []
+    xs, ys = [], []
+    if params.even_arc:
+        # 沿曲线按等弧长重排横向位置
+        samples = _resample_even(n_points, params, nb, bounds, rev, closed, edge_len)
+        for k, (x, y) in enumerate(samples):
+            u0 = (k / n_points) if closed else (
+                k / (n_points - 1) if n_points > 1 else 0.0)
+            xs.append(x - u0)
+            ys.append(y)
+        return list(zip(xs, ys))
+
+    # 关闭等弧长：按参数等分（横向严格等距），只在法向上推
     for k in range(n_points):
         u0 = (k / n_points) if closed else (
             k / (n_points - 1) if n_points > 1 else 0.0)
-        u = u0 + params.phase / 360.0
-        wrapped = u % 1.0
-        if not closed and wrapped == 0.0 and u > 0.0:
-            # 开链末端（u0=1）不要折回起点：它属于**最后一段**。
-            # 折回去会让末点拿到第一段的波形值与符号——正弦在 0 和 1 处
-            # 都是 0 所以看不出来，方形波会直接显示成相反的符号。
-            u = 1.0
-        else:
-            u = wrapped
-
-        # 落在第几段、段内比例
-        seg = 0
-        for i, (a, b) in enumerate(bounds):
-            if a <= u < b or i == nb - 1:
-                seg = i
-                break
-        a, b = bounds[seg]
-        span = b - a
-        local = (u - a) / span if span > 1e-12 else 0.0
-        local = min(max(local, 0.0), 1.0)
-
-        seg_t = seg / max(1, nb - 1) if nb > 1 else 0.0
-
-        # 段内中段缩放（饱满度）
-        u_new, y = transform(u, params, nb, bounds=(a, b), local=local)
-
-        # 振幅渐变（同样用段起点位置）+ 每段随机起伏
-        amp_scale = _grade(seg_t, params.amp_end, rev) * amp_jitter(seg, params)
-        out.append((u_new - u, _apply_mode(y, params) * amps * amp_scale))
-    return out
+        x, y = _curve_point(u0, params, nb, bounds, rev, closed)
+        xs.append(x - u0)
+        ys.append(y)
+    return list(zip(xs, ys))
 
 
 def wave_info(params, n, closed):

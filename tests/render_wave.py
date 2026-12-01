@@ -164,6 +164,18 @@ def main():
     u.point_camera(pts, 55, -28, margin=1.08, lens=50)
     u.render("wave_shape_square_strip_iso.png")
 
+    # 7) 等弧长对比：大振幅下，参数等分 vs 等弧长（点数分布差异）
+    for name, ea in (("param", False), ("arc", True)):
+        u.clear_scene()
+        obj = make_strip()
+        obj.color = u.SKIN
+        wave(obj, amplitude=0.45, count=6, bulge=1.0, mid_width=0.6,
+             shape='SINE', even_arc=ea)
+        u.set_solid()
+        pts = u.world_points([obj])
+        u.point_camera(pts, 3, 0, margin=1.10, lens=55)
+        u.render(f"wave_evenarc_{name}_front.png")
+
     print("RENDER_DONE")
 
 

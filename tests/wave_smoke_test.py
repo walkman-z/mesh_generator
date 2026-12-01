@@ -160,15 +160,22 @@ for b in (1.0, 2.5):
         assert min(xs) < -0.03 or max(xs) > 1.03,             f"饱满度 2.5 应把点推到边上之外：{min(xs):.3f}..{max(xs):.3f}"
 print("  饱满度 1.0 不越界、2.5 越过段起点（点伸到边上之外）✓")
 
-# 4) 饱满度 1.0 时切向位移应极小（不缩放就不滑动，只允许浮点误差）
+# 4) 切向位移：只有「关闭等弧长」时才应为 0。
+#    开启等弧长时，点必须**横向滑动**才能让三维间距均匀——那是特性不是 bug。
 p = wave_math.WaveParams()
 p.count = 4
 p.amplitude = 0.6
 p.bulge = 1.0
-moves = wave_math.points_for(120, p, closed=False)
-max_slide = max(abs(m[0]) for m in moves)
-assert max_slide < 1e-9, f"饱满度 1.0 不该有切向位移，实际最大 {max_slide:.2e}"
-print(f"  饱满度 1.0：切向位移 {max_slide:.1e}（标准正弦，点不动）✓")
+p._edge_len = 2.0
+p.even_arc = False
+max_slide = max(abs(m[0]) for m in wave_math.points_for(120, p, closed=False))
+assert max_slide < 1e-9, f"关闭等弧长时不该有切向位移，实际最大 {max_slide:.2e}"
+print(f"  关闭等弧长：切向位移 {max_slide:.1e}（横向严格等距）✓")
+
+p.even_arc = True
+slide = max(abs(m[0]) for m in wave_math.points_for(120, p, closed=False))
+assert slide > 1e-3, "开启等弧长时点应横向滑动（这是均分的实现方式）"
+print(f"  开启等弧长：切向位移最大 {slide:.3f}（靠滑动实现等距）✓")
 
 # 5) 相位偏移：波形整体平移
 p = wave_math.WaveParams()
@@ -181,12 +188,63 @@ shifted = [d for _, d in wave_math.points_for(200, p, closed=False)]
 assert base != shifted, "改相位后波形应平移"
 print("  相位偏移生效 ✓")
 
+# 5b) 等弧长分布：三维间距应均匀（这是消除 UV 拉伸的关键）
+def _spacing(amp, even_arc, shape='SINE', nb=4, N=60, L=2.0):
+    q = wave_math.WaveParams()
+    q.count = nb
+    q.amplitude = amp
+    q.shape = shape
+    q.bulge = 1.0
+    q._edge_len = L
+    q.even_arc = even_arc
+    pts = [((k / (N - 1) + du) * L, y)
+           for k, (du, y) in enumerate(wave_math.points_for(N, q, closed=False))]
+    d = [math.dist(pts[i], pts[i + 1]) for i in range(N - 1)]
+    return max(d) / min(d)
+
+# 注：峰顶/谷底的曲率最大，跨过尖顶的那对点必然偏近，即使理想等弧长也一样。
+# 所以振幅 1.0 时留有约 1.4 倍的余量——这已经是几何极限，不是算法误差。
+for amp, limit in ((0.3, 1.06), (0.6, 1.20), (1.0, 1.45)):
+    r_on = _spacing(amp, True)
+    r_off = _spacing(amp, False)
+    assert r_on < limit, f"振幅 {amp} 开启等弧长后三维间距应接近均匀，实际比 {r_on:.2f}"
+    assert r_off > r_on, f"振幅 {amp} 关闭等弧长应更不均匀：{r_off:.2f} vs {r_on:.2f}"
+    print(f"  振幅 {amp}: 等弧长间距比 {r_on:.2f}，参数等分 {r_off:.2f} ✓")
+
+# 振幅越大，参数等分越不均匀，等弧长的优势越明显
+assert _spacing(1.0, False) > _spacing(0.3, False), "振幅越大参数等分应越不均匀"
+print("  振幅越大，参数等分的间距比越大（等弧长的价值越明显）✓")
+
+# 方形波也能均匀（跳变处必然有一个长段，但不该差到离谱）
+r_sq = _spacing(0.6, True, shape='SQUARE')
+assert r_sq < 1.6, f"方形波等弧长后不应太不均匀，实际比 {r_sq:.2f}"
+print(f"  方形波等弧长：间距比 {r_sq:.2f}（跳变处必然较长）✓")
+
+# 开关语义：横向间距
+def _xgap(even_arc):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.6
+    q._edge_len = 2.0
+    q.even_arc = even_arc
+    xs = [((k / 59) + du) * 2.0
+          for k, (du, _y) in enumerate(wave_math.points_for(60, q, closed=False))]
+    g = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+    return max(g) / min(g)
+
+assert _xgap(False) < 1.001, "关闭等弧长时横向应严格等距"
+assert _xgap(True) > 1.2, "开启等弧长时横向必然不等距"
+print(f"  横向间距比：关闭 {_xgap(False):.3f}（等距）、开启 {_xgap(True):.2f}（不均）✓")
+
 # 6) 渐变：三项独立、方向可反转、默认不渐变
 
 def _peak_per_seg(kw, nb=6, N=300):
+    """每段的峰值。**关闭等弧长**测：等弧长后各段长度不同、分到的点数也不同，
+    按 N//nb 等分切片会和段边界错位（那是均分的正常表现，不是渐变出错）。"""
     q = wave_math.WaveParams()
     q.count = nb
     q.amplitude = 1.0
+    q.even_arc = False
     for k, v in kw.items():
         setattr(q, k, v)
     ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
@@ -233,6 +291,9 @@ print("  周期数默认值 = 2 ✓")
 
 # 7) 方形波：平台恒定、边界跳变；正弦是圆滑过渡
 def _run(q, N=400):
+    # 波形本身的检查关掉等弧长：重采样会沿平台插值，
+    # 取到的点不再落在原始参数位置上，读出的值会略小于满幅。
+    q.even_arc = False
     return wave_math.points_for(N, q, closed=False)
 
 q = wave_math.WaveParams()
@@ -304,6 +365,8 @@ print("  默认波形 = 正弦（原有行为不变）✓")
 
 # 8) 随机起伏：同种子幂等、换种子不同、幅度受 jitter 控制
 def _seg_peaks(q, nb=8, N=800):
+    # 关掉等弧长：各段点数才相等，按 N//nb 切片才对得上段边界
+    q.even_arc = False
     ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
     per = N // nb
     return [max(abs(y) for y in ys[i * per:(i + 1) * per]) for i in range(nb)]
@@ -383,12 +446,15 @@ upper_after = [tuple(v.co) for v in bmesh.from_edit_mesh(o.data).verts
 assert upper_after == upper_before, "上排缝线被动了！"
 print("  上排缝线一个点都没动 ✓")
 
-# 默认按水平等分：下排点的 x 应仍然等距（只是在 y 上被推）
+# 默认开启等弧长：三维真实间距应接近均匀（这正是消除 UV 拉伸的目的）。
+# 横向 x 间距**不再**等距，那是均分的代价，不是 bug。
+d3 = [math.dist(lower[i], lower[i + 1]) for i in range(len(lower) - 1)]
+ratio3 = max(d3) / min(d3)
+assert ratio3 < 2.0, f"默认（等弧长）三维间距应接近均匀，实际比 {ratio3:.2f}"
 xs_lower = [c[0] for c in lower]
 gaps = [xs_lower[i + 1] - xs_lower[i] for i in range(len(xs_lower) - 1)]
-ratio = max(gaps) / min(gaps) if min(gaps) > 1e-9 else 999
-assert ratio < 1.05, f"默认模式下水平间距应保持等距，实际比 {ratio:.2f}"
-print(f"  下排点水平等距（间距比 {ratio:.3f}），只有法向位移 ✓")
+xratio = max(gaps) / min(gaps) if min(gaps) > 1e-9 else 999
+print(f"  下排三维间距比 {ratio3:.2f}（均匀），横向间距比 {xratio:.2f}（不均，等弧长的代价）✓")
 
 # 实时调参 + 幂等
 s.amplitude = 0.5
