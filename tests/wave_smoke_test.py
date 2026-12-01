@@ -215,26 +215,51 @@ for amp, limit in ((0.3, 1.06), (0.6, 1.20), (1.0, 1.45)):
 assert _spacing(1.0, False) > _spacing(0.3, False), "振幅越大参数等分应越不均匀"
 print("  振幅越大，参数等分的间距比越大（等弧长的价值越明显）✓")
 
-# 方形波**不参与**弧长均分：它的段是水平平台、边界是竖直折痕。
-# 按弧长重采样会往折痕上塞一排 x 相同、y 不同的点，平台反而分不到点，
-# 饱满度放大后形状还会乱序。折痕本来就该是一条棱，不需要布点。
-def _square_platforms(bulge):
+# 方形波按**水平长度**均分（不是三维弧长）。
+# 它的折痕竖直、高度可达 2×振幅，占去大部分三维弧长；按三维弧长均分会把
+# 七八个点堆在同一条竖直折痕上（x 几乎相同），折起来就是一堵薄墙。
+# 对 UV 展开来说正确度量本来就是水平展开长度——竖直折痕展开后宽度为 0。
+def _sq(bulge, n=60, amp=0.4, ea=True):
     q = wave_math.WaveParams()
     q.count = 6
-    q.amplitude = 0.4
+    q.amplitude = amp
     q.shape = 'SQUARE'
     q.bulge = bulge
     q._edge_len = 2.0
-    q.even_arc = True          # 即使开关是开的，方形波也应忽略它
-    ys = [y for _, y in wave_math.points_for(60, q, closed=False)]
-    return ys
+    q.even_arc = ea
+    mv = wave_math.points_for(n, q, closed=False)
+    return [k / (n - 1) + du for k, (du, _y) in enumerate(mv)], [y for _, y in mv]
 
-for bulge in (1.0, 1.5, 2.4, 3.0):
-    ys = _square_platforms(bulge)
-    # 方波只应出现 ±0.4 两个值，绝不能有中间值（那说明点在折痕上）
-    vals = sorted(set(round(y, 6) for y in ys))
-    assert vals == [-0.4, 0.4], f"饱满度 {bulge} 时方形波应只有 ±0.4 两个值，实际 {vals}"
-print("  方形波忽略弧长均分：饱满度 1.0/1.5/2.4/3.0 都只有 ±0.4 两个平台值 ✓")
+# 折痕上不能堆点：同一横向位置上最多 1 个顶点
+for bulge in (1.0, 1.6, 2.4, 3.0):
+    xs, ys = _sq(bulge)
+    worst = max(sum(1 for xx in xs if abs(xx - x) < 1e-4) for x in xs)
+    assert worst <= 1, f"饱满度 {bulge} 时折痕上堆了 {worst} 个点"
+    assert all(xs[i] >= xs[i - 1] - 1e-9 for i in range(1, len(xs))),         f"饱满度 {bulge} 时横向位置应单调递增"
+print("  方形波折痕上没有堆点（1.0/1.6/2.4/3.0 各档同一横向位置最多 1 个）✓")
+
+# 饱满度 1.0 是**纯方波**：y 只有 ±振幅两个值，横向严格等距
+xs, ys = _sq(1.0)
+vals = sorted(set(round(y, 6) for y in ys))
+assert vals == [-0.4, 0.4], f"饱满度 1.0 应为纯方波（只有 ±0.4），实际 {vals}"
+gaps = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+assert max(gaps) / min(gaps) < 1.02, "纯方波横向应严格等距"
+print("  饱满度 1.0 = 纯方波：只有 ±0.4 两个平台值、横向严格等距 ✓")
+
+# 饱满度 > 1：折痕展开成斜线，出现中间值（这正是用户要的斜折痕）
+xs2, ys2 = _sq(2.4)
+# 横向仍等距（按水平长度均分）
+gaps2 = [xs2[i + 1] - xs2[i] for i in range(len(xs2) - 1)]
+assert max(gaps2) / min(gaps2) < 1.02,     f"方形波横向应按水平长度等距，实际比 {max(gaps2) / min(gaps2):.2f}"
+mid = [y for y in ys2 if abs(abs(y) - 0.4) > 1e-6]
+assert mid, "饱满度 2.4 时折痕展开，应出现中间值（斜折痕）"
+print(f"  饱满度 2.4：折痕展开成斜线（{len(mid)} 个中间值），横向仍等距 ✓")
+
+# 折痕宽度随饱满度增大
+assert wave_math.fold_width(_q := wave_math.WaveParams()) == 0.0
+_q.bulge = 2.0
+assert wave_math.fold_width(_q) > 0.0
+print("  折痕宽度随饱满度从 0 展开（1.0 时是纯方波）✓")
 
 # 折痕上不能堆点：同一点上不能有一串 x 相同、y 不同的顶点。
 # （注意不能要求横向单调递增——饱满度放大时点本来就该越过段边界，

@@ -146,18 +146,35 @@ def amp_jitter(seg, params):
     return 1.0 + (unit * 2.0 - 1.0) * min(max(params.jitter, 0.0), 1.0)
 
 
+def fold_width(params):
+    """方形波每段末尾用来过渡的折痕宽度（占段长的比例），由饱满度决定。
+
+    饱满度 1.0 时是 0：纯方波，折痕竖直。
+    饱满度放大时折痕展开成斜线 —— 这正是手工把方波“拉宽”的样子。
+
+    折痕必须有宽度才能做弧长均分：纯方波的折痕高度（2×振幅）常常比平台
+    还长（振幅 0.4、6 段时占 67% 的弧长），按弧长均分会把点全吸到折痕上。
+    """
+    mw = min(max(params.mid_width, 0.05), 0.95)
+    return min(max(mw * 0.5 * (max(params.bulge, 1.0) - 1.0), 0.0), 0.45)
+
+
 def wave_value(local, seg, params):
     """段内的归一化波形值：峰段为正、谷段为负。
 
     - 正弦：`sin(π·local)`，两端 0、中间到 1，段与段之间平滑相接；
-    - 方形：整段恒为 1，只在段的边界处换向。相邻两段因此由一条陡直的
-      折痕相连，平台保持水平 —— 与手工折出的刀褶一致。
+    - 方形：前段是水平平台，末尾 fold_width() 那一段斜着过渡到下一段的
+      反号值。折痕宽度为 0 时就是纯方波（竖直跳变）。
 
-    两种波形共用同一套“段”与切向位移（饱满度），所以随机起伏、振幅渐变、
-    单边模式都可以叠加。
+    两种波形共用同一套“段”，所以随机起伏、振幅渐变、单边模式都可以叠加。
     """
     if getattr(params, 'shape', 'SINE') == 'SQUARE':
-        y = 1.0
+        fold = fold_width(params)
+        if fold <= 1e-9 or local <= 1.0 - fold:
+            y = 1.0
+        else:
+            t = min(max((local - (1.0 - fold)) / fold, 0.0), 1.0)
+            y = 1.0 - 2.0 * t
     else:
         y = sin(pi * local)
     return -y if seg % 2 else y
@@ -199,6 +216,11 @@ def transform(u, params, n_bumps, bounds=None, local=None, seg=None):
         # 以前这里每次重算 segment_bounds 并线性扫描，重采样时会被调用上千次。
         if seg is None:
             seg = min(int(u * n_bumps), n_bumps - 1)
+
+    # 方形波的“饱满度”已经由折痕宽度（fold_width）表达，不再叠加横向缩放：
+    # 再缩放一次会把点推出段外、相邻段互相穿插。
+    if getattr(params, 'shape', 'SINE') == 'SQUARE':
+        return a + local * span, wave_value(local, seg, params)
 
     # 中段 [c-half_m, c+half_m]，其余是过渡
     half_m = mw * 0.5
@@ -262,7 +284,8 @@ def _curve_point(u0, params, nb, bounds, rev, closed):
     return u0 + (u_new - u), _apply_mode(y_local, params) * amp
 
 
-def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len):
+def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len,
+                   vertical=True):
     """沿波形曲线按**等弧长**取 n_points 个点，返回 [(x, y)]。
 
     顶点只能沿边滑动、不能新增，所以“点均匀”只能是重排它们的横向位置：
@@ -289,7 +312,9 @@ def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len):
     for i in range(M):
         dx = (xs[i + 1] - xs[i]) * edge_len
         dy = ys[i + 1] - ys[i]
-        cum[i + 1] = cum[i] + math.hypot(dx, dy)
+        # vertical=False 时只沿横向累计（方形波用）：竖直折痕不该分到长度，
+        # 否则点会全被吸到折痕上
+        cum[i + 1] = cum[i] + (math.hypot(dx, dy) if vertical else abs(dx))
     total = cum[M]
 
     if total <= 1e-12:
@@ -346,11 +371,22 @@ def points_for(n_points, params, closed):
     edge_len = params._edge_len if params._edge_len else 1.0
 
     xs, ys = [], []
-    # 方形波不参与弧长均分：它的每一段是水平平台、段间是竖直折痕。
-    # 按弧长重采样会往折痕上塞一排 x 相同、y 不同的点（折起来成了薄片墙），
-    # 平台反而分不到点；饱满度放大后点还会乱序。折痕本来就该是一条棱，不布点。
-    use_arc = params.even_arc and getattr(params, 'shape', 'SINE') != 'SQUARE'
-    if use_arc:
+    if params.even_arc and getattr(params, 'shape', 'SINE') == 'SQUARE':
+        # 方形波按**水平长度**均分，不按三维弧长。
+        # 它的折痕是竖直的、高度可达 2×振幅，占去了大部分三维弧长；
+        # 按三维弧长均分会把七八个点堆在同一条竖直折痕上（x 几乎相同），
+        # 折起来就是一堵薄墙。对 UV 展开来说，正确的度量本来就是水平展开
+        # 长度——竖直折痕在展开后宽度为 0，不该分到点。
+        samples = _resample_even(n_points, params, nb, bounds, rev, closed,
+                                 edge_len, vertical=False)
+        for k, (x, y) in enumerate(samples):
+            u0 = (k / n_points) if closed else (
+                k / (n_points - 1) if n_points > 1 else 0.0)
+            xs.append(x - u0)
+            ys.append(y)
+        return list(zip(xs, ys))
+
+    if params.even_arc:
         # 沿曲线按等弧长重排横向位置
         samples = _resample_even(n_points, params, nb, bounds, rev, closed, edge_len)
         for k, (x, y) in enumerate(samples):
