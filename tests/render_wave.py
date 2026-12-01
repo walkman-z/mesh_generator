@@ -77,7 +77,7 @@ def wave(obj, lower_only=True, **params):
 
 def main():
     u.setup()
-    base = dict(amplitude=0.25, count=12, peak_width=0.5, smooth=0.0)
+    base = dict(amplitude=0.25, count=12, bulge=1.0, mid_width=0.6)
 
     # 1) 直边：对称 vs 单边
     for name, extra in (("sym", dict(one_side=False)),
@@ -108,15 +108,33 @@ def main():
         u.point_camera(pts, 78, 0, margin=1.06, lens=50)
         u.render(f"wave_skirt_{name}_top.png")
 
-    # 3) 峰宽对比（宽峰窄谷）
-    u.clear_scene()
-    obj = make_skirt()
-    obj.color = u.SKIN
-    wave(obj, amplitude=0.3, count=14, peak_width=0.75, smooth=0.5)
-    u.set_solid()
-    pts = u.world_points([obj])
-    u.point_camera(pts, 22, -35, margin=1.08, lens=50)
-    u.render("wave_skirt_peakwide_iso.png")
+    # 3) 饱满度对比（中段越宽，峰越饱满、相邻峰互相探入）
+    for name, bulge in (("bulge1", 1.0), ("bulge2", 2.2)):
+        u.clear_scene()
+        obj = make_skirt()
+        obj.color = u.SKIN
+        wave(obj, amplitude=0.3, count=14, mid_width=0.7, bulge=bulge)
+        u.set_solid()
+        pts = u.world_points([obj])
+        u.point_camera(pts, 22, -35, margin=1.08, lens=50)
+        u.render(f"wave_skirt_{name}_iso.png")
+
+    # 4) 随机起伏：均匀 / ±30% / 换种子 / 叠加振幅渐变
+    for name, extra in (
+            ("uniform", dict(jitter=0.0)),
+            ("jitter30", dict(jitter=0.3, seed=1)),
+            ("jitter30_seed2", dict(jitter=0.3, seed=2)),
+            ("jitter40_grad", dict(jitter=0.4, seed=3, amp_end=2.4))):
+        u.clear_scene()
+        obj = make_skirt()
+        obj.color = u.SKIN
+        wave(obj, amplitude=0.25, count=16, bulge=1.0, mid_width=0.6, **extra)
+        u.set_solid()
+        pts = u.world_points([obj])
+        u.point_camera(pts, 22, -35, margin=1.08, lens=50)
+        u.render(f"wave_jitter_{name}_iso.png")
+        u.point_camera(pts, 12, -90, margin=1.06, lens=50)
+        u.render(f"wave_jitter_{name}_front.png")
 
     print("RENDER_DONE")
 

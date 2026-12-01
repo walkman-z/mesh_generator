@@ -231,6 +231,57 @@ print(f"  点密度渐变 3x：末段宽度是首段的 {r:.2f}（点因此更�
 assert wave_math.WaveParams().count == 2, "周期数默认应为 2"
 print("  周期数默认值 = 2 ✓")
 
+# 7) 随机起伏：同种子幂等、换种子不同、幅度受 jitter 控制
+def _seg_peaks(q, nb=8, N=800):
+    ys = [d for _, d in wave_math.points_for(N, q, closed=False)]
+    per = N // nb
+    return [max(abs(y) for y in ys[i * per:(i + 1) * per]) for i in range(nb)]
+
+q = wave_math.WaveParams()
+q.count = 8
+q.amplitude = 1.0
+q.jitter = 0.0
+flat = _seg_peaks(q, 8)
+assert max(flat) - min(flat) < 0.02, f"jitter=0 应完全均匀：{flat}"
+print(f"  随机起伏 0：各峰 {min(flat):.2f}..{max(flat):.2f}（均匀）✓")
+
+# 同一个种子：两次计算必须完全一致（幂等——调参重建不能抖）
+q.jitter = 0.4
+assert _seg_peaks(q, 8) == _seg_peaks(q, 8), "同种子同参数应得到完全相同的波形"
+print("  同参数重复计算：逐位相同（幂等）✓")
+
+peaks_a = _seg_peaks(q, 8)
+spread = max(peaks_a) - min(peaks_a)
+assert spread > 0.05, f"jitter=0.4 各峰应有明显差异，实际跨度 {spread:.3f}"
+
+# 换种子：结果必须不同
+q.seed = 7
+peaks_b = _seg_peaks(q, 8)
+assert peaks_a != peaks_b, "换种子应得到不同的起伏"
+print(f"  随机起伏 0.4：各峰 {min(peaks_a):.2f}..{max(peaks_a):.2f} 跨度 {spread:.2f}；"
+      f"换种子后 {min(peaks_b):.2f}..{max(peaks_b):.2f} ✓")
+
+# 起伏幅度受 jitter 限制：所有峰必须落在 1±jitter 之内
+for j in (0.2, 0.5, 0.9):
+    q2 = wave_math.WaveParams()
+    q2.count = 12
+    q2.amplitude = 1.0
+    q2.jitter = j
+    ps = _seg_peaks(q2, 12)
+    assert all(1.0 - j - 0.03 <= x <= 1.0 + j + 0.03 for x in ps),         f"jitter={j} 时峰值应都在 1±{j} 内：{ps}"
+print("  起伏幅度受 jitter 上限约束（0.2/0.5/0.9 都落在 1±j 内）✓")
+
+# 单边模式也生效（只往一侧推时同样有高有低）
+q3 = wave_math.WaveParams()
+q3.count = 8
+q3.amplitude = 1.0
+q3.jitter = 0.4
+q3.one_side = True
+dn = [d for _, d in wave_math.points_for(400, q3, closed=False)]
+assert min(dn) > -1e-9, "单边 + 随机不该出现负值"
+assert max(dn) - (min(x for x in dn if x > 1e-6) if any(x > 1e-6 for x in dn) else 0) > 0.02
+print("  单边模式下随机起伏同样生效、仍只朝一侧 ✓")
+
 print("== 生成器：直线边 ==")
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o, do_unlink=True)

@@ -356,6 +356,7 @@ def main():
         validate(trace, "普通网格 · 编辑模式 · 波浪", valid_icons)
         assert trace.operators("meshgen.wave_fix"), "应有关联中的固定按钮"
         assert trace.operators("meshgen.wave_clear"), "应有恢复原始按钮"
+        assert trace.operators("meshgen.wave_reseed"), "应有换一批起伏的按钮"
         legal = {p.identifier for p in cube.meshgen_wave.bl_rna.properties} - {"rna_type", "name"}
         props = set(trace.props())
         assert props <= legal, f"波浪参数引用了不存在的属性: {sorted(props - legal)}"

@@ -77,6 +77,16 @@ def wave_props(update=None):
         'reverse_gradient': BoolProperty(
             name="反转渐变方向", default=_D.reverse_gradient,
             description="把渐变方向反过来（从大变小）", **options),
+
+        # --- 随机起伏 ---
+        'jitter': FloatProperty(
+            name="随机起伏", default=_D.jitter, min=0.0, max=1.0, soft_max=0.8,
+            description="每个峰/谷的振幅上下浮动的比例。0 = 完全均匀；"
+                        "0.3 = 各峰高度在 ±30% 之间随机浮动，不再单调一致",
+            **options),
+        'seed': IntProperty(
+            name="随机种子", default=_D.seed, min=0, soft_max=9999,
+            description="同一组参数下，换种子就得到另一种起伏分布", **options),
     }
 
 
@@ -411,6 +421,27 @@ class MESHGEN_OT_wave_edges(Operator):
         draw_params(self.layout, self)
 
 
+class MESHGEN_OT_wave_reseed(Operator):
+    """换一个随机种子：各峰的高低分布重新洗一次（形状与参数都不变）"""
+    bl_idname = "meshgen.wave_reseed"
+    bl_label = "换一批起伏"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = obj.meshgen_wave if obj is not None else None
+        if settings is None or not settings.is_generated:
+            self.report({'WARNING'}, "没有关联中的波浪")
+            return {'CANCELLED'}
+        # 直接 +1 会在第一次之后就重复；用一个固定的大步进，
+        # 保证连续点几次得到的分布都不同，也不会越界。
+        settings.seed = (settings.seed * 1103515245 + 12345) % 100000
+        if settings.rebuild_error:
+            self.report({'ERROR'}, settings.rebuild_error)
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class MESHGEN_OT_wave_fix(Operator):
     """固定这条波浪：保留当前形状，清掉参数关联（之后不再随参数变化）"""
     bl_idname = "meshgen.wave_fix"
@@ -496,6 +527,14 @@ def draw_params(layout, s):
     layout.prop(s, "phase")
 
     layout.separator()
+    layout.label(text="随机起伏", icon='RNDCURVE')
+    row = layout.row(align=True)
+    row.prop(s, "jitter")
+    row.prop(s, "seed")
+    if hasattr(s, "is_generated"):
+        row.operator("meshgen.wave_reseed", text="", icon='FILE_REFRESH')
+
+    layout.separator()
     layout.label(text="渐变（起点 → 终点）", icon='IPO_LINEAR')
     row = layout.row(align=True)
     row.prop(s, "width_end")
@@ -508,6 +547,7 @@ def register():
     bpy.utils.register_class(WaveSettings)
     bpy.types.Object.meshgen_wave = PointerProperty(type=WaveSettings)
     bpy.utils.register_class(MESHGEN_OT_wave_edges)
+    bpy.utils.register_class(MESHGEN_OT_wave_reseed)
     bpy.utils.register_class(MESHGEN_OT_wave_fix)
     bpy.utils.register_class(MESHGEN_OT_wave_clear)
 
@@ -515,6 +555,7 @@ def register():
 def unregister():
     bpy.utils.unregister_class(MESHGEN_OT_wave_clear)
     bpy.utils.unregister_class(MESHGEN_OT_wave_fix)
+    bpy.utils.unregister_class(MESHGEN_OT_wave_reseed)
     bpy.utils.unregister_class(MESHGEN_OT_wave_edges)
     del bpy.types.Object.meshgen_wave
     bpy.utils.unregister_class(WaveSettings)

@@ -28,6 +28,7 @@ class WaveParams:
         'amplitude', 'count', 'bulge', 'mid_width',
         'one_side', 'flip', 'phase',
         'width_end', 'amp_end', 'count_end', 'reverse_gradient',
+        'jitter', 'seed',
     )
 
     def __init__(self):
@@ -50,6 +51,12 @@ class WaveParams:
         self.amp_end = 1.0       # 振幅倍数的终点值（>1 时末端波更高）
         self.count_end = 1.0     # 点数密度的终点值（>1 时末端分到更多点）
         self.reverse_gradient = False
+
+        # --- 随机起伏 ---
+        # 每个峰/谷的振幅在 1±jitter 之间随机浮动，避免过于单调。
+        # 随机数由 (seed, 段号) 决定，所以同一个种子永远得到同一个形状（幂等）。
+        self.jitter = 0.0
+        self.seed = 0
 
 
 def bump_count(params, closed):
@@ -104,6 +111,23 @@ def segment_bounds(params, n_bumps):
         bounds.append((acc, acc + span))
         acc += span
     return bounds
+
+
+def amp_jitter(seg, params):
+    """第 seg 段的振幅倍数：在 1±jitter 之间，由 (seed, seg) 确定。
+
+    用段号直接映射成一个伪随机数，**不用 random 模块的全局状态**——
+    规则与 Blender 的其它随机参数一致：同种子同结果，改参数不会乱跳。
+    """
+    if params.jitter <= 1e-9:
+        return 1.0
+    # 32 位整数散列（splitmix 风格），保证相邻段差别足够大
+    x = (int(params.seed) * 0x9E3779B1 + int(seg) * 0x85EBCA77 + 0x165667B1) & 0xFFFFFFFF
+    x ^= x >> 15
+    x = (x * 0x2545F491) & 0xFFFFFFFF
+    x ^= x >> 13
+    unit = x / 0xFFFFFFFF                     # 0..1
+    return 1.0 + (unit * 2.0 - 1.0) * min(max(params.jitter, 0.0), 1.0)
 
 
 def _grade(t, end, reverse):
@@ -222,8 +246,8 @@ def points_for(n_points, params, closed):
         # 段内中段缩放（饱满度）
         u_new, y = transform(u, params, nb, bounds=(a, b), local=local)
 
-        # 振幅渐变（同样用段起点位置）
-        amp_scale = _grade(seg_t, params.amp_end, rev)
+        # 振幅渐变（同样用段起点位置）+ 每段随机起伏
+        amp_scale = _grade(seg_t, params.amp_end, rev) * amp_jitter(seg, params)
         out.append((u_new - u, _apply_mode(y, params) * amps * amp_scale))
     return out
 
@@ -240,4 +264,6 @@ def wave_info(params, n, closed):
         notes.append("每段只有 {:.1f} 个点，波形偏粗糙（建议 ≥ 3，可先细分）".format(per))
     if params.bulge > 1.6 and params.mid_width > 0.5:
         notes.append("饱满度较高，峰底的点会伸出本段起点（相邻峰互相探入）")
+    if params.jitter > 0.5:
+        notes.append("随机起伏较大，各波峰高度会明显不一致（换种子可得另一种）")
     return {'bumps': nb, 'per_bump': per, 'notes': notes}
