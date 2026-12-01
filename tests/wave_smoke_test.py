@@ -250,28 +250,45 @@ def _platforms(xs, ys, tol=1e-9):
     return [(ys[r[0]], xs[r[0]], xs[r[-1]]) for r in runs if len(r) > 1]
 
 
-# 1) 饱满度控制**顶部平台变宽、底部变窄**
-top_w, bot_w = [], []
-for bulge in (1.0, 1.5, 2.0, 3.0):
-    xs, ys = _sq(bulge)
+# 1) 饱满度：**波峰的两个转折点以峰中心为原点向外缩放**。
+#    顶部变宽、谷底不变，多出来的部分变成斜折痕（与正弦波同一套机制）。
+top_w, bot_w, fold_w = [], [], []
+for bulge in (1.0, 1.5, 2.0, 3.0, 5.0):
+    xs, ys = _sq(bulge, n=200)
     plats = _platforms(xs, ys)
     tops = [b - a for y, a, b in plats if y > 0]
     bots = [b - a for y, a, b in plats if y < 0]
-    assert tops and bots, f"饱满度 {bulge} 应同时有峰平台和谷平台：{plats}"
+    assert tops and bots, f"饱满度 {bulge} 应有峰平台和谷平台：{plats}"
     top_w.append(max(tops))
     bot_w.append(max(bots))
+    # 折痕横向宽度 = 相邻平台端点之间的 x 距离
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.4
+    q.shape = 'SQUARE'
+    q.bulge = bulge
+    corners = wave_math.square_corners(q, 4, wave_math.segment_bounds(q, 4))
+    cw = 0.0
+    for k in range(len(corners) - 1):
+        if abs(corners[k][1] - corners[k + 1][1]) > 1e-9:
+            cw = abs(corners[k + 1][0] - corners[k][0])
+            break
+    fold_w.append(cw)
 
 assert all(top_w[i] < top_w[i + 1] for i in range(len(top_w) - 1)),     f"饱满度越大，顶部平台应越宽：{top_w}"
-assert all(bot_w[i] > bot_w[i + 1] for i in range(len(bot_w) - 1)),     f"饱满度越大，底部平台应越窄：{bot_w}"
-print(f"  饱满度 1.0→3.0：顶部平台 {top_w[0]:.3f}→{top_w[-1]:.3f}（变宽）、"
-      f"底部平台 {bot_w[0]:.3f}→{bot_w[-1]:.3f}（变窄）✓")
+print(f"  饱满度 1.0→5.0：顶部平台 {top_w[0]:.3f}→{top_w[-1]:.3f}（逐档变宽）✓")
 
-# 2) 饱满度 1.0 是纯方波：折痕竖直（横向位置不变）
+assert all(bot_w[i] == bot_w[0] for i in range(len(bot_w))),     f"谷底宽度应保持不变：{bot_w}"
+print(f"  谷底宽度始终 {bot_w[0]:.3f}（不随饱满度变化）✓")
+
+assert fold_w[0] == 0.0 and all(fold_w[i] < fold_w[i + 1] for i in range(1, len(fold_w) - 1)),     f"折痕横向宽度应从 0 逐档变大：{fold_w}"
+print(f"  折痕横向宽度：{fold_w[0]:.4f}（竖直）→ {fold_w[-1]:.4f}（明显倾斜）✓")
+
+# 2) 饱满度 1.0 是纯方波
 xs, ys = _sq(1.0)
 plats = _platforms(xs, ys)
-assert abs(max(b - a for y, a, b in plats if y > 0) - 0.25) < 1e-6, "纯方波平台应占满整段"
-# 折痕区间：两个平台之间的点，x 应完全不变
-print("  饱满度 1.0 = 纯方波：折痕竖直、平台占满整段 ✓")
+assert abs(max(b - a for y, a, b in plats if y > 0) - 0.25) < 1e-6,     "纯方波平台应占满整段"
+print("  饱满度 1.0 = 纯方波：平台占满整段、折痕竖直 ✓")
 
 # 3) 竖直折痕上**必须有点**（振幅大时尤其明显）
 q = wave_math.WaveParams()
@@ -292,6 +309,20 @@ for amp in (0.1, 0.4, 1.0):
            if abs(abs(y) - amp) > 1e-6 and any(abs(x - fx) < 1e-9 for fx in fold_x)]
     assert mid, f"振幅 {amp} 时竖直折痕上应有点（纵向布点）"
     print(f"    振幅 {amp}：竖直折痕上有 {len(mid)} 个中间点 ✓")
+
+# 3b) 方波必须响应振幅（曾经漏乘 amplitude，振幅怎么调都不变）
+q = wave_math.WaveParams()
+q.count = 4
+q.shape = 'SQUARE'
+q.bulge = 2.0
+q._edge_len = 2.0
+heights = []
+for amp in (0.1, 0.4, 1.0):
+    q.amplitude = amp
+    ys = [y for _, y in wave_math.points_for(40, q, closed=False)]
+    heights.append(max(ys))
+    assert abs(max(ys) - amp) < 1e-6 and abs(min(ys) + amp) < 1e-6,         f"振幅 {amp} 时方波应从 -{amp} 到 +{amp}，实际 {min(ys):.3f}..{max(ys):.3f}"
+print(f"  方波响应振幅：{heights[0]:.1f}/{heights[1]:.1f}/{heights[2]:.1f} ✓")
 
 # 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()

@@ -436,9 +436,12 @@ def square_corners(params, nb, bounds):
 
     形状只由这里决定，与布点无关。
     """
+    # 与正弦波同一套机制：**波峰的两个转折点以峰中心为原点缩放**。
+    # t = 0 时（饱满度 1.0）平台正好占满自己的段、折痕竖直 → 纯方波。
+    # t 增大：顶部平台按 (1+0.35t) 变宽，底部平台按 (1-0.55t) 变窄，
+    # 两者之差由两侧斜折痕平分 —— 得到“上宽下窄”的倒梯形。
     t = 1.0 - 1.0 / max(params.bulge, 1.0)     # 0 在 1.0，趋近 1 在很大
-    w_top = 1.0 + 0.45 * t
-    w_bot = 1.0 - 0.75 * t
+    grow_top = 0.35 * t
 
     pts = []
     i = 0
@@ -446,7 +449,7 @@ def square_corners(params, nb, bounds):
     while i < nb:
         a, b = bounds[i]
         span = b - a
-        A = _seg_amp(i, nb, params)
+        A = params.amplitude * _seg_amp(i, nb, params)
         sgn = 1.0 if i % 2 == 0 else -1.0
         y = sgn * A
 
@@ -458,24 +461,24 @@ def square_corners(params, nb, bounds):
 
         a2, b2 = bounds[i + 1]
         span2 = b2 - a2
-        A2 = _seg_amp(i + 1, nb, params)
+        A2 = params.amplitude * _seg_amp(i + 1, nb, params)
         sgn2 = 1.0 if (i + 1) % 2 == 0 else -1.0
         y2 = sgn2 * A2
 
-        avail = b2 - x_start                  # 这个周期的总宽度
-        T = w_top * span                      # 峰平台
-        B = w_bot * span2                     # 谷平台
-        over = T + B - avail
-        if over > 0:                          # 放不下就等比压缩
-            k = avail / (T + B)
-            T *= k
-            B *= k
-        C = max(0.0, (avail - T - B) * 0.5)   # 单侧斜折痕的横向宽度
+        half = span * 0.5                     # 峰段半宽
+        # **波峰的两个转折点以峰中心为原点向外缩放**（与正弦波同一套做法）。
+        # 平台两端各向外推 half*grow_top，谷底平台保持不动，
+        # 于是折痕从“推出去的上缘”斜着落回谷底 —— 上宽下窄的倒梯形。
+        # 推出去的部分会探进相邻段（正弦波饱满度大时也是这样，属预期行为）。
+        dist = half * grow_top
+        T = span + 2.0 * dist                 # 峰平台宽度（变宽）
+        B = span2                             # 谷平台宽度（不变）
 
-        pts.append((x_start, y))              # 峰平台起点
-        pts.append((x_start + T, y))          # 峰平台终点
-        pts.append((x_start + T + C, y2))     # 谷平台起点（斜折痕到底）
-        pts.append((x_start + T + C + B, y2)) # 谷平台终点
+        # 峰平台以段中心为中心向外扩：左端 a - dist、右端 b + dist
+        pts.append((a - dist, y))             # 峰平台起点（向左探出）
+        pts.append((b + dist, y))             # 峰平台终点（向右探出）
+        pts.append((b, y2))                   # 斜折痕落回谷底（谷段起点）
+        pts.append((b + B, y2))               # 谷平台终点
         x_start = b2
         i += 2
 

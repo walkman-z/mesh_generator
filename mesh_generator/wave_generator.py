@@ -58,8 +58,9 @@ def wave_props(update=None):
             name="饱满度", default=_D.bulge, min=0.1, soft_max=4.0,
             description="正弦：峰/谷中段的点以段中心为原点沿横向放大的倍数"
                         "（1 = 标准正弦，越大中段越宽）。"
-                        "方形：控制**顶部平台的横向宽度** —— 1 = 纯方波（竖直折痕），"
-                        "调大后顶部变宽、底部变窄，折痕变成斜线", **options),
+                        "方形：波峰的两个转折点以峰中心为原点向外缩放 ——"
+                        "1 = 纯方波（竖直折痕），调大后顶部变宽、谷底不变，"
+                        "折痕变成斜线", **options),
         'one_side': BoolProperty(
             name="单边褶", default=_D.one_side,
             description="关闭时向两侧对称摆（波峰在一侧、波谷在另一侧）；"
