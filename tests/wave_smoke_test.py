@@ -406,6 +406,49 @@ for cnt in (2, 4):
             assert mid_on, f"count={cnt} 饱满度={bulge}: 打开均分时斜边应有中间点"
 print("  关闭均分：斜边上不排点（点只落在水平平台上）；打开均分：斜边有中间点 ✓")
 
+# 3f) 波间空闲：单边模式下每个波之间留一段笔直区
+def _wave_span(gap, n=200):
+    """返回 (鼓起点的比例, 笔直点的比例)。用参数等分模式看纯形状。"""
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.3
+    q.one_side = True
+    q.gap = gap
+    q.even_arc = False
+    ys = [y for _, y in wave_math.points_for(n, q, closed=False)]
+    straight = sum(1 for y in ys if abs(y) < 1e-6)
+    return 1.0 - straight / n, straight / n
+
+straight_ratio = []
+for gap in (0.0, 0.2, 0.4, 0.6):
+    _, st = _wave_span(gap)
+    straight_ratio.append(st)
+    # 空隙越多，笔直区占比应越大，且大致等于 gap
+    assert abs(st - gap) < 0.12,         f"gap={gap}: 笔直区应约占 {gap:.0%}，实际 {st:.0%}"
+assert straight_ratio[0] < 0.05, f"gap=0 不应有明显笔直区：{straight_ratio[0]:.2f}"
+print(f"  波间空闲：笔直区占比 {['%.0f%%' % (r * 100) for r in straight_ratio]}"
+      f"（对应 gap 0 / 0.2 / 0.4 / 0.6）✓")
+
+# 空隙里的点必须**完全不动**（不鼓起、也不横向滑动）
+q = wave_math.WaveParams()
+q.count = 4
+q.amplitude = 0.3
+q.one_side = True
+q.gap = 0.5
+q.even_arc = False
+mv = wave_math.points_for(80, q, closed=False)
+moved_in_gap = [(k, round(du, 6), round(y, 6)) for k, (du, y) in enumerate(mv)
+                if abs(y) < 1e-9 and abs(du) > 1e-9]
+assert not moved_in_gap, f"空隙里的点不该滑动：{moved_in_gap[:3]}"
+print("  空隙里的点完全不动（y=0 且不横向滑动）✓")
+
+# gap=0 与不加 gap 参数完全一致（保持向后兼容）
+a = wave_math.points_for(60, wave_math.WaveParams(), closed=False)
+q0 = wave_math.WaveParams(); q0.gap = 0.0
+b = wave_math.points_for(60, q0, closed=False)
+assert a == b, "gap=0 应与默认行为完全一致"
+print("  gap=0 与原行为逐位一致 ✓")
+
 # 4) 转折点必须落在顶点上# 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()
 q.count = 4

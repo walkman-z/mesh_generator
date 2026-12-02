@@ -68,6 +68,10 @@ def wave_props(update=None):
         'flip': BoolProperty(
             name="反转方向", default=_D.flip,
             description="把推出的方向反过来", **options),
+        'gap': FloatProperty(
+            name="波间空闲", default=_D.gap, min=0.0, max=0.85, soft_max=0.7,
+            description="每个波只占所在段的 (1-空闲) 宽度，其余保持笔直。"
+                        "0 = 波挤满整段；0.4 = 波与波之间留一段平直区", **options),
         'phase': FloatProperty(
             name="相位 (°)", default=_D.phase, min=-360.0, max=360.0, **options),
         'even_arc': BoolProperty(
@@ -544,6 +548,7 @@ def draw_params(layout, s):
     layout.prop(s, "one_side")
     if s.one_side:
         layout.prop(s, "flip")
+    layout.prop(s, "gap")
     layout.prop(s, "phase")
     layout.prop(s, "even_arc")
 

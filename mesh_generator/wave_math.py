@@ -31,6 +31,7 @@ class WaveParams:
         'one_side', 'flip', 'phase',
         'width_end', 'amp_end', 'count_end', 'reverse_gradient',
         'jitter', 'seed',
+        'gap',
         'shape',
         '_edge_len',       # 这条边的实际长度，等弧长重采样用（非面板参数）
         'even_arc',        # 是否按弧长均分顶点
@@ -62,6 +63,10 @@ class WaveParams:
         # 随机数由 (seed, 段号) 决定，所以同一个种子永远得到同一个形状（幂等）。
         self.jitter = 0.0
         self.seed = 0
+
+        # 波间空闲：每个波只占所在段的 (1-gap) 宽度，其余保持笔直。
+        # 0 = 波挤满整段（原来的行为）；0.4 = 每个波之间留一段平直区。
+        self.gap = 0.0
 
         # 波形：'SINE' = 正弦；'SQUARE' = 方形（平台 + 陡直折痕）
         self.shape = 'SINE'
@@ -108,10 +113,13 @@ def segment_bounds(params, n_bumps):
         w = (w_end ** t) / (c_end ** t)
         weights.append(w)
     total = sum(weights) or 1.0
+    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 0.85)
     bounds, acc = [], 0.0
     for w in weights:
         span = w / total
-        bounds.append((acc, acc + span))
+        # 段内只让 (1-gap) 的部分起伏，剩下的是段末的空隙（保持笔直）
+        active = span * (1.0 - gap)
+        bounds.append((acc, acc + active))
         acc += span
     return bounds
 
@@ -213,7 +221,11 @@ def transform(u, params, n_bumps, bounds=None, local=None, seg=None):
 
 
 def _locate(u, bounds):
-    """u 落在第几段、段内比例多少。bounds 升序且相邻不重叠。"""
+    """u 落在第几段、段内比例多少。bounds 升序且相邻不重叠。
+
+    注意：段与段之间可能有**空隙**（波间空闲）。落在空隙里的 u 会返回
+    上一段的 local=1（此时波形值为 0，保持笔直）。
+    """
     lo, hi = 0, len(bounds) - 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -223,8 +235,22 @@ def _locate(u, bounds):
             hi = mid - 1
     a, b = bounds[lo]
     span = b - a
-    local = (u - a) / span if span > 1e-12 else 0.0
+    if span <= 1e-12:
+        return lo, 1.0
+    local = (u - a) / span
     return lo, min(max(local, 0.0), 1.0)
+
+
+def _in_gap(u, bounds, gap):
+    """u 是否落在某段之后的**空隙**里（那段只占 (1-gap)，剩下是空的）。"""
+    if gap <= 1e-9:
+        return False
+    for i, (a, b) in enumerate(bounds):
+        # 空隙 = [b, 段真正的终点)。段真正的终点 = 下一段起点（或 1.0）
+        end = bounds[i + 1][0] if i + 1 < len(bounds) else 1.0
+        if b - 1e-12 <= u < end - 1e-12:
+            return True
+    return False
 
 
 def _curve_point(u0, params, nb, bounds, rev, closed):
@@ -239,6 +265,11 @@ def _curve_point(u0, params, nb, bounds, rev, closed):
         u = 1.0
     else:
         u = wrapped
+
+    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 0.85)
+    if _in_gap(u, bounds, gap):
+        # 落在波与波之间的空隙：完全不动（不鼓起、也不滑动）
+        return u0, 0.0
 
     seg, local = _locate(u, bounds)
     u_new, y_local = transform(u, params, nb, bounds=bounds[seg], local=local,
