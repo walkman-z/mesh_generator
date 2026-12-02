@@ -371,64 +371,79 @@ def points_for(n_points, params, closed):
 def square_corners(params, nb, bounds, closed=False):
     """方波的**转折点折线** [(x, y)]，x 横向比例、y 归一化高度。
 
-    周期按**峰段 + 谷段**成对处理：
+    波形是**等腰梯形**：平台居中，两侧各一条斜折痕，左右对称。
 
-        峰平台 ──┐
-                 ╲
-                  ╲____ 谷平台
-                       ╲
-                        └── 下一个峰平台
+              峰平台
+          ┌──────────┐
+         ╱            ╲
+        ╱              ╲
+    ───┘                └───   谷平台
 
-    **饱满度**：峰平台宽度占整个周期（峰段+谷段）的比例：
-    - 1.0 → 峰 50%、谷 50%、无斜边 = **纯方波**；
-    - 调大 → 峰平台变宽（→92%），谷被挤窄，中间出现斜折痕；
-    - 调小 → 峰平台变窄（→8%），谷变宽。
+    **饱满度**让平台绕**段中心**对称展开：
+    - 1.0 → 峰 50% / 谷 50%、无斜边 = **纯方波**（竖直折痕）；
+    - 调大 → 峰平台变宽（两侧同时向外）、谷平台变窄，出现对称斜边；
+    - 调小 → 峰平台变窄、谷平台变宽。
 
-    x 严格递增：每个周期从上一周期的终点继续，不重新按段中心算。
+    x 严格递增：每个周期从上一周期的终点接着走，不重新按段中心算。
     """
     bulge = max(params.bulge, 0.05)
     if bulge >= 1.0:
-        w = (bulge - 1.0) / bulge
+        s = (bulge - 1.0) / bulge          # (0, 1)
     else:
-        w = -(1.0 - bulge)
+        s = -(1.0 - bulge)                  # (-1, 0)
 
-    t_frac = 0.50 + 0.42 * w                # 峰平台占周期比例
-    rest = 1.0 - t_frac
-    c_frac = min(rest * 0.5, rest * 0.55 * abs(w))   # 单侧斜边
-    b_frac = max(0.0, rest - 2.0 * c_frac)           # 谷平台
+    # 峰平台**不会因为出现斜边而变窄**：它先按饱满度定宽度，再由谷平台
+    # 和斜边分剩下的空间。这样「饱满度调大 → 顶部变宽」始终成立。
+    #   a  = |偏离 1 的程度|（0..1）
+    #   峰   = 0.50 + 0.30·s      （s>0 时变宽、s<0 时变窄）
+    #   斜边 = 0.35·a             （两条合计；等腰 ⇒ 每侧一半）
+    #   谷   = 1 - 峰 - 斜边
+    a = min(abs(s), 1.0)
+    t_frac = 0.50 + 0.30 * s                # 峰平台
+    c_total = 0.35 * a                      # 两条斜边合计
+    b_frac = 1.0 - t_frac - c_total         # 谷平台（剩余）
+    if b_frac < 0.02:                       # 谷被挤没了：把斜边收窄保底
+        c_total = max(0.0, 1.0 - t_frac - 0.02)
+        b_frac = 0.02
 
     pts = []
-    x = 0.0
     i = 0
     while i < nb:
+        a1, b1 = bounds[i]
         A = params.amplitude * _seg_amp(i, nb, params)
         sign = 1.0 if i % 2 == 0 else -1.0
         y = sign * A
 
         if i + 1 >= nb:
             # 最后一段（开链奇数段数）：一条水平线收尾
-            pts.append((x, y))
-            pts.append((1.0, y))
+            pts.append((a1, y))
+            pts.append((b1, y))
             break
 
-        # 一个周期 = 峰段 + 谷段。周期宽度固定为这两段的宽度之和，
-        # T/C/B 由它按份额切分，三者相加恒等于 P，所以 x 不会累积漂移。
+        a2, b2 = bounds[i + 1]
+        P = b2 - a1                        # 一个周期的宽度
+        c1 = (a1 + b1) * 0.5               # 峰段中心
+        c2 = (a2 + b2) * 0.5               # 谷段中心
+        T = P * t_frac                     # 峰平台
+        B = P * b_frac                     # 谷平台
+
         A2 = params.amplitude * _seg_amp(i + 1, nb, params)
         y2 = -sign * A2
-        P = bounds[i + 1][1] - bounds[i][0]
-        T, C, B = P * t_frac, P * c_frac, P * b_frac
-        # 归一化：份额相加应恰为 1（浮点兜底）
-        total = T + C + B
-        if total > 1e-12:
-            k = P / total
-            T, C, B = T * k, C * k, B * k
 
-        pts.append((x, y))                   # 峰平台起点
-        pts.append((x + T, y))               # 峰平台终点
-        pts.append((x + T + C, y2))          # 斜折痕落回谷底
-        x += T + C + B
-        pts.append((x, y2))                  # 谷平台终点
+        # 平台**居中**：左右各伸出一半，两侧斜边自然等宽。
+        pts.append((c1 - T * 0.5, y))      # 峰平台左端
+        pts.append((c1 + T * 0.5, y))      # 峰平台右端
+        pts.append((c2 - B * 0.5, y2))     # 谷平台左端（斜边落回）
+        pts.append((c2 + B * 0.5, y2))     # 谷平台右端
         i += 2
+
+    if pts and not closed:
+        # 开链：平台居中后首尾会各留一点空隙，把整条折线线性压回 [0,1]，
+        # 让第一个点和最后一个点正好落在边的两端（形状比例不变）。
+        lo, hi = pts[0][0], pts[-1][0]
+        if hi - lo > 1e-12:
+            k = 1.0 / (hi - lo)
+            pts = [((x - lo) * k, y) for x, y in pts]
     return pts
 
 

@@ -332,6 +332,23 @@ for amp in (0.1, 0.4, 1.0):
     assert abs(max(ys) - amp) < 1e-6 and abs(min(ys) + amp) < 1e-6,         f"振幅 {amp} 时方波应从 -{amp} 到 +{amp}，实际 {min(ys):.3f}..{max(ys):.3f}"
 print(f"  方波响应振幅：{heights[0]:.1f}/{heights[1]:.1f}/{heights[2]:.1f} ✓")
 
+# 3b2) 等腰梯形：峰平台两侧的斜边必须等宽（不是只动一侧的直角梯形）
+for bulge in (0.5, 1.5, 2.0, 4.0):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.4
+    q.shape = 'SQUARE'
+    q.bulge = bulge
+    pts = wave_math.square_corners(q, 4, wave_math.segment_bounds(q, 4))
+    segs = [(pts[i][0], pts[i + 1][0], pts[i][1], pts[i + 1][1])
+            for i in range(len(pts) - 1)]
+    slopes = [x1 - x0 for x0, x1, y0, y1 in segs if abs(y0 - y1) > 1e-9]
+    if not slopes:
+        continue                      # 纯方波没有斜边
+    assert abs(slopes[0] - slopes[-1]) < 1e-9,         f"饱满度 {bulge}: 峰平台两侧斜边不等宽 {slopes[0]:.4f} vs {slopes[-1]:.4f}"         f"（直角梯形说明只动了一侧）"
+    assert all(abs(w - slopes[0]) < 1e-9 for w in slopes),         f"饱满度 {bulge}: 各斜边宽度应一致 {slopes}"
+print("  等腰梯形：各档饱满度下峰平台两侧斜边严格等宽 ✓")
+
 # 3c) 顶点横向位置必须严格递增（不能交叉、不能重合）——用户实测遇到点打结
 # 根因曾是 square_corners 每个周期重新按段中心算 x，导致 x 回退。
 for cnt in (2, 4, 8):
