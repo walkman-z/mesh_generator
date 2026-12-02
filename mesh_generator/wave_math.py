@@ -281,14 +281,14 @@ def _curve_peak(u0, params, bounds, rev):
     for seg, (a, b) in enumerate(bounds):
         span = b - a
         if u0 < a - 1e-12:
-            return 0.0, 0.0                 # 第一个峰之前的空隙
+            return u0, 0.0                  # 第一个峰之前的空隙
         if u0 <= b + 1e-12:
             local = (u0 - a) / span if span > 1e-12 else 0.0
             local = min(max(local, 0.0), 1.0)
             amp = params.amplitude * _seg_amp(seg, nb, params)
             y = sin(pi * local) * amp
-            return 0.0, (-y if params.flip else y)
-    return 0.0, 0.0                     # 最后一个峰之后的空隙
+            return u0, (-y if params.flip else y)
+    return u0, 0.0                          # 最后一个峰之后的空隙
 
 
 def _curve_point(u0, params, nb, bounds, rev, closed):

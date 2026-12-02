@@ -456,6 +456,24 @@ b2 = _gap_wave(0.0, bulge=2.5)
 assert b1 == b2, "单边褶下饱满度不应影响波形（没有谷可缩放）"
 print("  单边褶下饱满度不影响波形 ✓")
 
+# **顶点横向位置不能挤在一起**（曾经 bug：所有点 x 都被拉成 0）——
+# 这条之前漏了，只看 y 发现不了。
+for gap in (0.0, 0.6, 1.5):
+    for cnt in (2, 4):
+        q = wave_math.WaveParams()
+        q.count = cnt
+        q.amplitude = 0.3
+        q.one_side = True
+        q.gap = gap
+        q._edge_len = 2.0
+        n = 60
+        mv = wave_math.points_for(n, q, closed=False)
+        xs = [k / (n - 1) + du for k, (du, _y) in enumerate(mv)]
+        assert all(xs[i] <= xs[i + 1] + 1e-9 for i in range(n - 1)),             f"单边褶 count={cnt} gap={gap}: 顶点横向位置出现回退"
+        spread = max(xs) - min(xs)
+        assert spread > 0.95,             f"单边褶 count={cnt} gap={gap}: 顶点横向跨度只有 {spread:.2f}（应铺满整条边）"
+print("  单边褶顶点横向铺满整条边、严格不回退（count 2/4 × gap 0/0.6/1.5）✓")
+
 # 只对单边褶生效
 q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3
 a = wave_math.points_for(100, q_sym, closed=False)
