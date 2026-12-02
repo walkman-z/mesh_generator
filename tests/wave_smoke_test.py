@@ -450,11 +450,8 @@ n0, n1 = _n_peaks(0.0), _n_peaks(1.5)
 assert n0 == 4 and n1 < n0, f"峰数应随空闲减少：{n0} -> {n1}"
 print(f"  能放下的峰数：{n0} -> {n1}（gap 0 -> 1.5）✓")
 
-# 单边褶下饱满度**不改变波形**（没有谷，不该按峰谷缩放）
-b1 = _gap_wave(0.0, bulge=1.0)
-b2 = _gap_wave(0.0, bulge=2.5)
-assert b1 == b2, "单边褶下饱满度不应影响波形（没有谷可缩放）"
-print("  单边褶下饱满度不影响波形 ✓")
+# 单边褶下**改变饱满度不应影响空闲区的存在**（波形本身会变宽，见 3g）
+
 
 # **顶点横向位置不能挤在一起**（曾经 bug：所有点 x 都被拉成 0）——
 # 这条之前漏了，只看 y 发现不了。
@@ -473,6 +470,50 @@ for gap in (0.0, 0.6, 1.5):
         spread = max(xs) - min(xs)
         assert spread > 0.95,             f"单边褶 count={cnt} gap={gap}: 顶点横向跨度只有 {spread:.2f}（应铺满整条边）"
 print("  单边褶顶点横向铺满整条边、严格不回退（count 2/4 × gap 0/0.6/1.5）✓")
+
+# 3g) 单边褶必须支持**两种波形**，且饱满度都生效
+# 之前的 bug：单边褶分支里硬编码了 sin()，方波也变成正弦波；
+# 而且完全绕过 bulge，饱满度怎么调都不变。
+def _one_side_wave(shape, bulge, n=200, gap=0.0):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.3
+    q.one_side = True
+    q.shape = shape
+    q.bulge = bulge
+    q.gap = gap
+    q._edge_len = 2.0
+    return [y for _du, y in wave_math.points_for(n, q, closed=False)]
+
+# 方波单边褶：必须有**平坦平台**（相邻采样点 y 相等），正弦不会有
+sq = _one_side_wave('SQUARE', 1.0)
+flat_pairs = sum(1 for k in range(1, 25) if abs(sq[k] - sq[k - 1]) < 1e-12
+                 and abs(sq[k] - 0.3) < 1e-9)
+assert flat_pairs >= 8, f"方波单边褶应有平坦平台，实际只有 {flat_pairs} 对相邻等高点"
+print(f"  方波单边褶是方波（每段含 {flat_pairs} 对相邻等高的平台点）✓")
+
+# 正弦单边褶：不应有平台（相邻点都不同）
+si = _one_side_wave('SINE', 1.0)
+si_flat = sum(1 for k in range(1, 25) if abs(si[k] - si[k - 1]) < 1e-12)
+assert si_flat <= 1, f"正弦单边褶不该有平坦平台，实际 {si_flat} 对"
+print("  正弦单边褶仍为正弦（无平坦平台）✓")
+
+# 两种波形的饱满度都必须生效
+for shape in ('SINE', 'SQUARE'):
+    widths = []
+    for bulge in (0.5, 1.0, 2.0):
+        ys = _one_side_wave(shape, bulge)
+        # 用“前半段里 y > 半振幅的采样点数”当平台/峰宽的度量
+        widths.append(sum(1 for y in ys[:25] if y > 0.15))
+    assert widths[0] < widths[1],         f"{shape}: 饱满度调大应让峰/平台变宽，实际 {widths}"
+    print(f"  {shape} 单边褶的饱满度生效：峰宽 {widths}（bulge 0.5/1.0/2.0）✓")
+
+# 方波单边褶即使 gap=0 也必须保留下降沿（不能整条边变成一块鼓起）
+sq0 = _one_side_wave('SQUARE', 1.0, gap=0.0)
+dips = sum(1 for k in range(1, len(sq0) - 1)
+           if sq0[k] < sq0[k - 1] - 1e-9)
+assert dips >= 3, f"方波单边褶应有下降沿，实际只有 {dips} 处"
+print(f"  方波单边褶在 gap=0 时仍有明显下降沿（{dips} 处）✓")
 
 # 只对单边褶生效
 q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3

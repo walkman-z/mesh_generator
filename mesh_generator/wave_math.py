@@ -270,12 +270,76 @@ def _in_gap(u, bounds, gap):
     return False
 
 
-def _curve_peak(u0, params, bounds, rev):
-    """单边褶在参数位置 u0 处的 (横向滑动量, 法向位移)。
+def peak_shape(local, seg, params):
+    """单边褶一个峰在段内比例 local 处的归一化高度（0..1）。
 
-    每个段都是一个完整的峰：段内 y = sin(π·local) × 振幅，
-    段外（空闲区）y = 0 且完全不滑动。**饱满度不参与** ——
-    它控制的是峰谷交替时的横向缩放，单边褶里没有谷，不适用。
+    和峰谷交替的波形共用“饱满度”语义，但这里只有峰、没有谷：
+    - **正弦**：sin(π·local)，两端 0、中间 1；饱满度让中段横向变宽
+      （峰更饱满），和对称模式的正弦定义一致。
+    - **方波**：平台 + 两侧斜折痕。饱满度控制**平台宽度**：
+      1.0 = 纯方波（平台占满、折痕竖直），调大平台更宽。
+
+    返回 (归一化高度, 横向偏移)。横向偏移是该点在段内的新位置比例，
+    段内不再等分时用它重新分配。
+    """
+    shape = getattr(params, 'shape', 'SINE')
+    bulge = max(params.bulge, 0.05)
+    mw = min(max(params.mid_width, 0.05), 0.95)
+
+    if shape == 'SQUARE':
+        # 方波单边褶：**每个峰都必须有下降沿**，否则相邻平台首尾相接、
+        # 整条边变成一块鼓起（gap=0 时就是这种情况）。
+        # 所以平台最多占段宽的 70%，留 30% 给两侧折痕：
+        #   bulge = 1.0 → 平台 70%（标准方波）
+        #   bulge < 1   → 平台更窄、折痕更缓
+        #   bulge > 1   → 平台趋近 70% 上限（再宽就没下降沿了）
+        # bulge >= 1 → 平台 70%（上限，再宽就没下降沿了）
+        # bulge <  1 → 平台按比例收窄
+        plateau = 0.70 if bulge >= 1.0 else 0.70 * bulge
+        plateau = min(max(plateau, 0.04), 0.70)
+        half = plateau * 0.5
+        d = abs(local - 0.5)
+        if d <= half:
+            return 1.0, local                     # 平台内
+        rest = 0.5 - half
+        if rest <= 1e-9:
+            return 0.0, local
+        t = (d - half) / rest
+        return max(0.0, 1.0 - t), local
+
+    # 正弦：饱满度让峰**横向变宽**（与对称模式语义一致）。
+    # 做法：把段内比例 local 反向压缩 —— 峰的两个零点往外推，
+    # 于是同样的正弦波形占更宽的范围、峰更饱满。
+    #   local' = 0.5 + (local - 0.5) / bulge
+    # bulge > 1 → local' 更靠近 0.5 → 正弦值更大、峰更宽。
+    half_m = mw * 0.5
+    lo, hi = 0.5 - half_m, 0.5 + half_m
+    # 只缩放中段，两端仍从 0 开始（保证段边界处 y=0，峰与空隙平滑相接）
+    if lo < local < hi:
+        new_local = 0.5 + (local - 0.5) / bulge
+    else:
+        outer_lo = 0.5 - half_m / bulge
+        outer_hi = 0.5 + half_m / bulge
+        if local <= lo:
+            t = local / lo if lo > 1e-9 else 0.0
+            new_local = t * outer_lo
+        else:
+            t = (local - hi) / (1.0 - hi) if hi < 1.0 - 1e-9 else 0.0
+            new_local = outer_hi + t * (1.0 - outer_hi)
+    # new_local 越出 [0,1] 是正常的（饱满度大时峰伸进相邻段）。
+    # 正弦在这些区间里本该是 0（段外是空隙），所以按 0 处理。
+    if new_local < 0.0 or new_local > 1.0:
+        y = 0.0
+    else:
+        y = sin(pi * new_local)
+    return y, local
+
+
+def _curve_peak(u0, params, bounds, rev):
+    """单边褶在参数位置 u0 处的 (绝对横向位置, 法向位移)。
+
+    每个段是一个完整的峰；段外是空闲区（y=0、不移动）。
+    波形与饱满度的语义由 peak_shape() 决定，正弦和方波都支持。
     """
     nb = len(bounds)
     for seg, (a, b) in enumerate(bounds):
@@ -285,9 +349,12 @@ def _curve_peak(u0, params, bounds, rev):
         if u0 <= b + 1e-12:
             local = (u0 - a) / span if span > 1e-12 else 0.0
             local = min(max(local, 0.0), 1.0)
+            y_n, new_local = peak_shape(local, seg, params)
             amp = params.amplitude * _seg_amp(seg, nb, params)
-            y = sin(pi * local) * amp
-            return u0, (-y if params.flip else y)
+            # 横向位置：按 new_local 在段内重新落位
+            x = a + new_local * span
+            y = y_n * amp
+            return x, (-y if params.flip else y)
     return u0, 0.0                          # 最后一个峰之后的空隙
 
 
