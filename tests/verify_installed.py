@@ -54,15 +54,19 @@ def main():
     assert os.path.normcase(loaded_from) == os.path.normcase(os.path.abspath(package_dir)), \
         f"导入到的不是已安装的那份：{loaded_from}"
 
-    from mesh_generator import (bow_presets, fan_presets, gem_presets, presets,
-                                star_presets, umbrella_presets)
+    from mesh_generator import (bolt_presets, bow_presets, button_presets,
+                                fan_presets, gear_presets, gem_presets,
+                                nut_presets, presets, star_presets,
+                                umbrella_presets)
 
     mesh_generator.register()
     count = 0
     # 每个生成器至少新建一次
     for operator in (bpy.ops.meshgen.add_shell, bpy.ops.meshgen.add_bow,
                      bpy.ops.meshgen.add_star, bpy.ops.meshgen.add_gem,
-                     bpy.ops.meshgen.add_fan, bpy.ops.meshgen.add_umbrella):
+                     bpy.ops.meshgen.add_fan, bpy.ops.meshgen.add_umbrella,
+                     bpy.ops.meshgen.add_gear, bpy.ops.meshgen.add_bolt,
+                     bpy.ops.meshgen.add_nut, bpy.ops.meshgen.add_button):
         assert operator() == {'FINISHED'}
         count += 1
     # 全部预设都要能生成
@@ -71,7 +75,11 @@ def main():
                                 ("add_star", star_presets),
                                 ("add_gem", gem_presets),
                                 ("add_fan", fan_presets),
-                                ("add_umbrella", umbrella_presets)):
+                                ("add_umbrella", umbrella_presets),
+                                ("add_gear", gear_presets),
+                                ("add_bolt", bolt_presets),
+                                ("add_nut", nut_presets),
+                                ("add_button", button_presets)):
         op = getattr(bpy.ops.meshgen, op_name)
         for meta in preset_mod.PRESETS.values():
             assert op(**meta['params']) == {'FINISHED'}
