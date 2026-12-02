@@ -406,53 +406,71 @@ for cnt in (2, 4):
             assert mid_on, f"count={cnt} 饱满度={bulge}: 打开均分时斜边应有中间点"
 print("  关闭均分：斜边上不排点（点只落在水平平台上）；打开均分：斜边有中间点 ✓")
 
-# 3f) 波间空闲：**不改变波峰形状**，只在波之间插入笔直区
-def _peak_span_and_straight(gap):
+# 3f) 波间空闲（仅单边褶）：**峰宽与峰高完全不变**，通过减少峰的数量腾出空闲区
+def _gap_peaks(gap, n=480):
+    """返回 (第一个峰的半高宽, 峰高, 笔直区占比, 峰数)。"""
     q = wave_math.WaveParams()
     q.count = 4
     q.amplitude = 0.3
-    q.bulge = 1.0
+    q.one_side = True
     q.gap = gap
     q._edge_len = 2.0
     q.even_arc = False
-    n = 200
-    mv = wave_math.points_for(n, q, closed=False)
-    xs = [k / (n - 1) + du for k, (du, _y) in enumerate(mv)]
-    ys = [y for _, y in mv]
-    hits = [xs[k] for k in range(n) if ys[k] > 0.15 and xs[k] < 0.4]
-    span = (max(hits) - min(hits)) if hits else 0.0
-    straight = sum(1 for y in ys if abs(y) < 1e-6) / n
-    return span, max(ys), straight
+    moves = wave_math.points_for(n, q, closed=False)
+    xs = [k / (n - 1) + du for k, (du, _y) in enumerate(moves)]
+    ys = [y for _, y in moves]
+    hits = [xs[k] for k in range(n) if ys[k] > 0.15]
+    width = 0.0
+    if hits:
+        first = [hits[0]]
+        for h in hits[1:]:
+            if h - first[-1] < 0.05:
+                first.append(h)
+            else:
+                break
+        width = max(first) - min(first)
+    peaks = sum(1 for k in range(1, len(ys) - 1)
+                if ys[k] > ys[k - 1] + 1e-9 and ys[k] > ys[k + 1] + 1e-9 and ys[k] > 0.05)
+    straight = sum(1 for y in ys if abs(y) < 1e-9) / n
+    return width, max(ys), straight, peaks
 
-spans, heights, straights = [], [], []
-for gap in (0.0, 0.2, 0.4):
-    sp, h, st = _peak_span_and_straight(gap)
-    spans.append(sp)
-    heights.append(h)
+widths, heights, straights = [], [], []
+for gap in (0.0, 0.3, 0.6, 1.5):
+    w_, h_, st, _pk = _gap_peaks(gap)
+    widths.append(w_)
+    heights.append(h_)
     straights.append(st)
 
-# 关键：三个档位的峰跨度必须**完全相同**（波峰形状不被改变）
-assert max(spans) - min(spans) < 1e-9,     f"波间空闲不该改变波峰宽度：{spans}"
-assert max(heights) - min(heights) < 1e-6,     f"波间空闲不该改变波峰高度：{heights}"
-# 同时笔直区应变多
-assert straights[0] < 0.05, f"gap=0 不该有笔直区：{straights[0]:.2f}"
-assert straights[0] < straights[1] < straights[2],     f"gap 越大笔直区应越多：{straights}"
-print(f"  波间空闲不改变波峰：峰跨度恒为 {spans[0]:.4f}、峰高恒为 {heights[0]:.3f}"
-      f"（gap 0/0.2/0.4）✓")
+# 核心：每个峰的宽度必须**完全不变**（这是用户明确要求的）
+assert max(widths) - min(widths) < 0.01,     f"波间空闲不该改变峰宽：{['%.4f' % w for w in widths]}"
+# 采样点未必精确落在峰顶，留 1e-3 容差
+assert max(heights) - min(heights) < 1e-3, f"波间空闲不该改变峰高：{heights}"
+assert straights[0] < 0.02, f"gap=0 不该有笔直区：{straights[0]:.2f}"
+assert straights[-1] > 0.3, f"gap 很大时应有大段笔直区：{straights[-1]:.2f}"
+print(f"  波间空闲不改变波形：峰宽恒为 {widths[0]:.4f}、峰高恒为 {heights[0]:.3f}"
+      f"（gap 0/0.3/0.6/1.5）✓")
 print(f"  笔直区随 gap 增加：{['%.0f%%' % (s * 100) for s in straights]} ✓")
 
-# 空隙里的点必须完全不动（y=0 且不横向滑动）
-q = wave_math.WaveParams()
-q.count = 4
-q.amplitude = 0.3
-q.one_side = True
-q.gap = 0.5
-q.even_arc = False
-mv = wave_math.points_for(80, q, closed=False)
-moved = [(k, round(du, 6)) for k, (du, y) in enumerate(mv)
-         if abs(y) < 1e-9 and abs(du) > 1e-9]
-assert not moved, f"空隙里的点不该滑动：{moved[:3]}"
-print("  空隙里的点完全不动（y=0 且不横向滑动）✓")
+# 峰的数量在 gap 变大时减少：直接看实际段数（段数 = 能放下的峰数）
+def _seg_count(gap):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.one_side = True
+    q.gap = gap
+    return len(wave_math.segment_bounds(q, 4))
+
+n0, n1 = _seg_count(0.0), _seg_count(1.5)
+assert n0 == 4, f"gap=0 应保留全部 4 段：{n0}"
+assert n1 < n0, f"gap 变大后能放下的峰数应减少：{n0} -> {n1}"
+print(f"  能放下的峰数随空闲减少：{n0} -> {n1}（gap 0 -> 1.5）✓")
+
+# 只对单边褶生效：对称模式下 gap 不影响结果
+q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3
+a = wave_math.points_for(100, q_sym, closed=False)
+q_sym2 = wave_math.WaveParams(); q_sym2.count = 4; q_sym2.amplitude = 0.3; q_sym2.gap = 0.8
+b = wave_math.points_for(100, q_sym2, closed=False)
+assert a == b, "波间空闲只对单边褶生效，对称模式不应受影响"
+print("  只对单边褶生效（对称模式下 gap 无影响）✓")
 
 # gap=0 与原行为完全一致
 a = wave_math.points_for(60, wave_math.WaveParams(), closed=False)

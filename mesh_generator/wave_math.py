@@ -113,18 +113,39 @@ def segment_bounds(params, n_bumps):
         w = (w_end ** t) / (c_end ** t)
         weights.append(w)
     total = sum(weights) or 1.0
-    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 1.0)
+    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 3.0)
 
-    # **每段宽度保持不变**（波峰的形状、宽度都不变），在段与段之间插入空隙。
-    # 整个波形会因此比原边长（末尾可能超出 1.0），这是“把波拉开”的必然结果 ——
-    # 顶点只会沿边滑动，超出部分在应用时会自然被限制在网格边上。
-    spans = [w / total for w in weights]
+    # ---- 波间空闲（只用于单边褶）----
+    # 单边褶里“谷段”本来就被映射成平直，所以波形是一串**峰 + 平直**。
+    # 空闲不能靠压窄波峰实现（那样波形就变了），而是：
+    #   每个波峰保持**原来的绝对宽度**，在它后面追加一段平直（= 空闲），
+    #   于是能放下的波峰数量变少 —— 这正是用户要的效果。
+    #
+    # 具体：每段的“活跃宽度”固定为 1/nb（与 gap 无关），
+    #       周期 = 活跃宽度 × (1+gap)，
+    #       能放下的段数 nb_eff = floor(1 / 周期)，
+    #       剩余宽度均摊到每个周期末尾。
+    nb = len(weights)
+    if gap > 1e-9 and getattr(params, 'one_side', False):
+        active = 1.0 / nb
+        period = active * (1.0 + gap)
+        nb_eff = max(2, int(1.0 / period + 1e-9))
+        leftover = max(0.0, 1.0 - nb_eff * period)
+        extra = leftover / nb_eff
+        bounds, acc = [], 0.0
+        for _ in range(nb_eff):
+            a = acc
+            b = acc + active
+            bounds.append((a, b))
+            acc = b + active * gap + extra
+        return bounds
+
+    # 没有空闲（或不是单边褶）：原来的等分
     bounds, acc = [], 0.0
-    for span in spans:
-        a = acc
-        b = acc + span
-        bounds.append((a, b))
-        acc = b + span * gap               # 段末空隙（按该段宽度的比例）
+    for w in weights:
+        span = w / total
+        bounds.append((acc, acc + span))
+        acc += span
     return bounds
 
 
@@ -374,6 +395,9 @@ def points_for(n_points, params, closed):
         return []
     nb = bump_count(params, closed)
     bounds = segment_bounds(params, nb)
+    # 波间空闲会减少实际段数（波峰宽度不变、峰数变少），
+    # 后面所有“按段定位”的计算都必须用**实际段数**。
+    nb = len(bounds)
     rev = params.reverse_gradient
     edge_len = params._edge_len if params._edge_len else 1.0
 
