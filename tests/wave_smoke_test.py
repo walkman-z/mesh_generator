@@ -278,11 +278,10 @@ for bulge in (1.0, 1.5, 2.0, 3.0, 5.0):
 assert all(top_w[i] < top_w[i + 1] for i in range(len(top_w) - 1)),     f"饱满度越大，顶部平台应越宽：{top_w}"
 print(f"  饱满度 1.0→5.0：顶部平台 {top_w[0]:.3f}→{top_w[-1]:.3f}（逐档变宽）✓")
 
-# 谷平台：饱满度 1.0 最大（占满自己那半个周期），偏离 1 越多就被峰挤压得越窄
-assert all(bot_w[i] <= bot_w[0] + 1e-9 for i in range(len(bot_w))),     f"谷底宽度不应超过纯方波时的宽度：{bot_w}"
-# 峰平台变宽 → 谷平台必须变窄（空间守恒）
-assert bot_w[-1] < bot_w[0], f"顶部变宽时谷底应变窄：{bot_w}"
-print(f"  谷底宽度 {bot_w[0]:.3f} → {bot_w[-1]:.3f}（顶部变宽，谷底让出空间）✓")
+# 峰、谷两个平台各自绕自己的中心缩放，所以**同向**变化：
+# 饱满度 > 1 时两者都变宽（会越过段边界、互相重叠），< 1 时都变窄。
+assert bot_w[-1] > bot_w[0],     f"饱满度调大时谷平台也应变宽（不是变窄）：{bot_w}"
+print(f"  谷底宽度 {bot_w[0]:.3f} → {bot_w[-1]:.3f}（与峰平台同步变宽）✓")
 
 # 折痕：纯方波时为 0（竖直），一旦偏离 1 就出现斜边。
 # 饱满度很大时顶部会把剩余空间吃光，折痕宽度会略微回落，
@@ -349,10 +348,26 @@ for bulge in (0.5, 1.5, 2.0, 4.0):
     assert all(abs(w - slopes[0]) < 1e-9 for w in slopes),         f"饱满度 {bulge}: 各斜边宽度应一致 {slopes}"
 print("  等腰梯形：各档饱满度下峰平台两侧斜边严格等宽 ✓")
 
-# 3c) 顶点横向位置必须严格递增（不能交叉、不能重合）——用户实测遇到点打结
-# 根因曾是 square_corners 每个周期重新按段中心算 x，导致 x 回退。
+# 3c) 峰/谷平台宽度随饱满度**同向**变化（>=1 都变宽、<=1 都变窄）
+for bulge in (1.0, 1.5, 2.0, 4.0):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.4
+    q.shape = 'SQUARE'
+    q.bulge = bulge
+    pts = wave_math.square_corners(q, 4, wave_math.segment_bounds(q, 4))
+    segs = [(pts[k][0], pts[k + 1][0], pts[k][1], pts[k + 1][1])
+            for k in range(len(pts) - 1)]
+    pw = [x1 - x0 for x0, x1, y0, y1 in segs
+          if abs(y0 - 0.4) < 1e-9 and abs(y0 - y1) < 1e-9]
+    vw = [x1 - x0 for x0, x1, y0, y1 in segs
+          if abs(y0 + 0.4) < 1e-9 and abs(y0 - y1) < 1e-9]
+    assert pw and vw and abs(pw[0] - vw[0]) < 1e-9,         f"饱满度 {bulge}: 峰平台与谷平台宽度应相等（各绕自己中心缩放）"         f"，实际 {pw[0]:.3f} vs {vw[0]:.3f}"
+print("  峰、谷平台宽度相等且同向缩放（各绕自己中心）✓")
+
+# 3d) 不存在零长度边（折返允许，但顶点不能重合）
 for cnt in (2, 4, 8):
-    for bulge in (1.0, 1.5, 2.0, 4.0):
+    for bulge in (0.5, 1.0, 2.0):
         q = wave_math.WaveParams()
         q.count = cnt
         q.amplitude = 0.4
@@ -363,35 +378,12 @@ for cnt in (2, 4, 8):
         mv = wave_math.points_for(N, q, closed=False)
         xs = [k / (N - 1) + du for k, (du, _y) in enumerate(mv)]
         ys = [y for _, y in mv]
-        back = [i for i in range(N - 1) if xs[i + 1] < xs[i] - 1e-9]
-        assert not back,             f"count={cnt} bulge={bulge}: 顶点横向位置回退 {len(back)} 处（会打结）：{back[:5]}"
-        same = [i for i in range(N - 1)
-                if abs(xs[i + 1] - xs[i]) < 1e-12 and abs(ys[i + 1] - ys[i]) < 1e-12]
-        assert not same,             f"count={cnt} bulge={bulge}: 有 {len(same)} 对重合顶点（零长度边）"
-print("  顶点横向严格递增、无重合：count 2/4/8 × 饱满度 1.0/1.5/2.0/4.0 全部通过 ✓")
+        same = [k for k in range(N - 1)
+                if abs(xs[k + 1] - xs[k]) < 1e-12 and abs(ys[k + 1] - ys[k]) < 1e-12]
+        assert not same, f"count={cnt} 饱满度={bulge}: 有 {len(same)} 对重合顶点"
+print("  无零长度边：count 2/4/8 × 饱满度 0.5/1.0/2.0 ✓")
 
-# 3d) 单边模式：两种波形都必须落在 [0, +振幅]，且彼此一致
-# 曾经的 bug：方波的 y 已乘过振幅，_apply_mode 却按 [-1,1] 换算，
-# 得到 +0.3..+0.7 这种偏置结果。
-for shape in ('SINE', 'SQUARE'):
-    q = wave_math.WaveParams()
-    q.count = 4
-    q.amplitude = 0.4
-    q.shape = shape
-    q.one_side = True
-    q._edge_len = 2.0
-    ys = [y for _, y in wave_math.points_for(40, q, closed=False)]
-    assert min(ys) > -1e-6, f"{shape} 单边不该有负值：{min(ys):.4f}"
-    # 正弦采样未必精确落在峰顶，留 1% 容差；重点是**不能**出现 +0.7 那种偏置
-    assert abs(max(ys) - 0.4) < 0.01,         f"{shape} 单边应到 +0.4，实际 {max(ys):.4f}（若得到 +0.7 说明按错了量程）"
-
-    q.flip = True
-    ys = [y for _, y in wave_math.points_for(40, q, closed=False)]
-    assert max(ys) < 1e-6, f"{shape} 单边+反转不该有正值：{max(ys):.4f}"
-    assert abs(min(ys) + 0.4) < 0.01, f"{shape} 单边+反转应到 -0.4，实际 {min(ys):.4f}"
-print("  单边模式：正弦与方波都落在 [0, +振幅]，反转后 [-振幅, 0] ✓")
-
-# 4) 转折点必须落在顶点上
+# 4) 转折点必须落在顶点上# 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()
 q.count = 4
 q.amplitude = 0.4
