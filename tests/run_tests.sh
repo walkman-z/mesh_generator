@@ -23,12 +23,14 @@ run tests/geometry_check.py
 run tests/bow_star_smoke_test.py
 run tests/gem_smoke_test.py
 run tests/fan_umbrella_smoke_test.py
+run tests/solid4_smoke_test.py
 run tests/wave_smoke_test.py
 run tests/hotreload_check.py
 run tests/live_check.py
 
 if [[ "${1:-}" == "--render" ]]; then
   run tests/render_preview.py
+  run tests/render_solid4.py
 fi
 
 echo "ALL_TESTS_DONE"
