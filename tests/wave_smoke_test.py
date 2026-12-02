@@ -474,7 +474,7 @@ print("  单边褶顶点横向铺满整条边、严格不回退（count 2/4 × g
 # 3g) 单边褶必须支持**两种波形**，且饱满度都生效
 # 之前的 bug：单边褶分支里硬编码了 sin()，方波也变成正弦波；
 # 而且完全绕过 bulge，饱满度怎么调都不变。
-def _one_side_wave(shape, bulge, n=200, gap=0.0):
+def _one_side_wave(shape, bulge, n=400, gap=0.0):
     q = wave_math.WaveParams()
     q.count = 4
     q.amplitude = 0.3
@@ -499,14 +499,21 @@ assert si_flat <= 1, f"正弦单边褶不该有平坦平台，实际 {si_flat} �
 print("  正弦单边褶仍为正弦（无平坦平台）✓")
 
 # 两种波形的饱满度都必须生效
-for shape in ('SINE', 'SQUARE'):
-    widths = []
-    for bulge in (0.5, 1.0, 2.0):
-        ys = _one_side_wave(shape, bulge)
-        # 用“前半段里 y > 半振幅的采样点数”当平台/峰宽的度量
-        widths.append(sum(1 for y in ys[:25] if y > 0.15))
-    assert widths[0] < widths[1],         f"{shape}: 饱满度调大应让峰/平台变宽，实际 {widths}"
-    print(f"  {shape} 单边褶的饱满度生效：峰宽 {widths}（bulge 0.5/1.0/2.0）✓")
+# 正弦：看峰宽（y > 半振幅的采样点数）
+sw = []
+for bulge in (0.5, 1.0, 2.0):
+    ys = _one_side_wave('SINE', bulge)
+    sw.append(sum(1 for y in ys if y > 0.15))
+assert sw[0] < sw[1] < sw[2], f"正弦：饱满度调大应让峰变宽，实际 {sw}"
+print(f"  SINE 单边褶的饱满度生效：峰宽 {sw}（bulge 0.5/1.0/2.0）✓")
+
+# 方波：看平台宽度（= 满幅的采样点数），在 gap=0 时也要单调变宽
+qw = []
+for bulge in (0.5, 1.0, 2.0):
+    ys = _one_side_wave('SQUARE', bulge)
+    qw.append(sum(1 for y in ys if abs(y - 0.3) < 0.005))
+assert qw[0] < qw[1] < qw[2], f"方波：饱满度调大应让平台变宽，实际 {qw}"
+print(f"  SQUARE 单边褶的饱满度生效：平台宽 {qw}（bulge 0.5/1.0/2.0）✓")
 
 # 方波单边褶的饱满度语义：**峰平台和空隙平台各自绕中心缩放**。
 #   - 有空隙时（gap>0），调大饱满度 → 平台变宽、空隙变窄；
@@ -532,13 +539,21 @@ for bulge in (0.5, 1.0, 2.0):
 assert counts[0] < counts[1] < counts[2],     f"gap>0 时饱满度调大应让平台变宽：{counts}"
 print(f"  方波单边褶 + 空隙：平台采样点 {counts}（bulge 0.5/1.0/2.0，空隙相应变窄）✓")
 
-# bulge=1 + gap=0：整条边都是平台（没有空隙 → 看不成方波，属预期）
+# **gap=0 时必须仍然是方波**：每个段本身含「峰平台 + 零平台」两半。
+# 这是用户明确指出的问题——之前 gap=0 时所有点都在峰高、看不出方波。
 flat0, zero0 = _sq_counts(1.0, 0.0)
-assert zero0 == 0, f"gap=0 且 bulge=1 时不该有空隙：{zero0}"
-# bulge<1 + gap=0：平台变窄、自然出现空隙
-flat_s, zero_s = _sq_counts(0.5, 0.0)
-assert zero_s > 0, f"gap=0 且 bulge=0.5 时平台变窄、应出现空隙：{zero_s}"
-print(f"  gap=0 时：bulge=1 全平台；bulge=0.5 平台收窄、出现 {zero_s} 个空隙点 ✓")
+assert flat0 > 0 and zero0 > 0,     f"gap=0 且 bulge=1 时应同时有平台和零区（标准方波），实际 平台{flat0} 零{zero0}"
+ratio = flat0 / (flat0 + zero0)
+assert 0.35 < ratio < 0.65, f"gap=0 且 bulge=1 时平台应约占一半，实际 {ratio:.0%}"
+print(f"  gap=0 且 bulge=1：平台 {flat0} 点 / 零 {zero0} 点（约 {ratio:.0%}）= 标准方波 ✓")
+
+# gap=0 时饱满度同样让平台变宽、零区变窄
+w_counts = []
+for bulge in (0.5, 1.0, 2.0):
+    f_, _z = _sq_counts(bulge, 0.0)
+    w_counts.append(f_)
+assert w_counts[0] < w_counts[1] < w_counts[2],     f"gap=0 时饱满度调大应让平台变宽：{w_counts}"
+print(f"  gap=0 时饱满度让平台变宽：{w_counts}（bulge 0.5/1.0/2.0）✓")
 
 # 只对单边褶生效
 q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3

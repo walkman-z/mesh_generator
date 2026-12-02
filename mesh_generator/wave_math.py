@@ -314,69 +314,77 @@ def peak_shape(local, seg, params):
 
 
 def one_side_square(u0, params, bounds):
-    """单边褶的方波：**峰平台和空隙平台各自绕自己的中心缩放**。
+    """单边褶的方波：**每个段 = 峰平台 + 零平台**，两者各绕自己中心缩放。
 
-    与对称模式的方波语义一致 —— 只是“谷”变成了 y=0 的空隙区：
-    - bulge = 1.0: 峰平台占满段、空隙占满空隙区（标准方波）
-    - bulge > 1.0: 峰平台与空隙平台**同时变宽**、互相重叠，
-      斜边在 x 上折返（不再是单调函数）
-    - bulge < 1.0: 两者同时变窄
+    与对称模式同一套饱满度语义（那里是峰平台 + 谷平台）：
 
-    返回该点的 (绝对横向位置, 法向位移)。
+        bulge = 1.0 : 峰占段前半、零占段后半 → 标准 50% 方波
+        bulge > 1.0 : 两个平台同时变宽、越过段边界互相重叠
+        bulge < 1.0 : 两个平台同时变窄
+
+    段之后若 `gap > 0`，再追加一段零高度区（同样绕自己中心缩放）。
+
+    所以 gap=0 时也是标准方波 —— 零平台在段内，不靠额外空隙。
     """
     nb = len(bounds)
     bulge = max(params.bulge, 0.05)
 
-    def period(i):
-        """第 i 个周期：峰段 + 其后的空隙。返回 (峰段, 空隙段)。"""
-        a, b = bounds[i]
-        if i + 1 < nb:
-            g = (b, bounds[i + 1][0])
-        else:
-            g = (b, 1.0)
-        return (a, b), g
-
-    # 按周期顺序查找：每个周期内先判峰平台、再判空隙平台、最后斜边
-    for i in range(nb):
-        (a, b), (g0, g1) = period(i)
-        if i + 1 < nb:
-            period_end = bounds[i + 1][0]
-        else:
-            period_end = 1.0
-        # 这个周期的参数范围 = [a, next 峰起点)
-        if u0 < a - 1e-12 or u0 > period_end + 1e-12:
+    # 收集每一段的「峰平台」和「零平台」区间
+    peaks, zeros = [], []
+    for seg, (a, b) in enumerate(bounds):
+        span = b - a
+        if span <= 1e-12:
             continue
-        if i + 1 < nb and u0 >= bounds[i + 1][0] - 1e-12:
-            continue
+        amp = params.amplitude * _seg_amp(seg, nb, params)
+        quarter = span * 0.25
+        h = quarter * bulge
+        c_p = a + quarter          # 峰平台中心：段的前 1/4
+        c_z = a + span * 0.75      # 零平台中心：段的后 3/4
+        peaks.append((c_p - h, c_p + h, amp))
+        zeros.append((c_z - h, c_z + h))
 
-        amp = params.amplitude * _seg_amp(i, nb, params)
+    # gap 给的额外空隙，也是一块零平台
+    for seg in range(nb):
+        if seg + 1 < nb:
+            g_lo, g_hi = bounds[seg][1], bounds[seg + 1][0]
+        else:
+            g_lo, g_hi = bounds[seg][1], 1.0
+        if g_hi - g_lo > 1e-12:
+            c_g = (g_lo + g_hi) * 0.5
+            h_g = (g_hi - g_lo) * 0.5 * bulge
+            zeros.append((c_g - h_g, c_g + h_g))
 
-        # 峰平台：绕段中心缩放 bulge
-        c_p = (a + b) * 0.5
-        h_p = (b - a) * bulge * 0.5
-        p_lo, p_hi = c_p - h_p, c_p + h_p
-
-        # 空隙平台：绕空隙中心缩放 bulge
-        c_g = (g0 + g1) * 0.5
-        h_g = (g1 - g0) * bulge * 0.5 if g1 - g0 > 1e-9 else 0.0
-        q_lo, q_hi = c_g - h_g, c_g + h_g
-
-        if p_lo <= u0 <= p_hi:
+    # 1) 峰平台命中 → 满幅
+    for lo, hi, amp in peaks:
+        if lo <= u0 <= hi:
             return u0, (-amp if params.flip else amp)
-        if q_lo <= u0 <= q_hi:
-            return u0, 0.0
-        # 斜边（峰平台 → 空隙平台）
-        if u0 < p_lo:
-            t = (u0 - a) / max(p_lo - a, 1e-9)
-            t = min(max(t, 0.0), 1.0)
-            y = amp * t
-        else:
-            t = (u0 - p_hi) / max(g0 - p_hi, 1e-9)
-            t = min(max(t, 0.0), 1.0)
-            y = amp * (1.0 - t)
-        return u0, (-y if params.flip else y)
 
-    return u0, 0.0
+    # 2) 零平台命中 → 0
+    for lo, hi in zeros:
+        if lo <= u0 <= hi:
+            return u0, 0.0
+
+    # 3) 其余位置是斜边：在最近的峰平台与零平台之间线性插值
+    #    找左右两侧最近的“参考点”：峰平台记为满幅、零平台记为 0
+    marks = [(lo, hi, amp) for lo, hi, amp in peaks]
+    marks += [(lo, hi, 0.0) for lo, hi in zeros]
+    left = None      # (x, y)
+    right = None
+    for lo, hi, amp in marks:
+        if hi < u0 and (left is None or hi > left[0]):
+            left = (hi, amp)
+        if lo > u0 and (right is None or lo < right[0]):
+            right = (lo, amp)
+    if left is not None and right is not None:
+        t = (u0 - left[0]) / max(right[0] - left[0], 1e-9)
+        y = left[1] + (right[1] - left[1]) * min(max(t, 0.0), 1.0)
+    elif left is not None:
+        y = left[1]
+    elif right is not None:
+        y = right[1]
+    else:
+        y = 0.0
+    return u0, (-y if params.flip else y)
 
 
 def _curve_peak(u0, params, bounds, rev):
