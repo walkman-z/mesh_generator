@@ -421,73 +421,64 @@ def points_for(n_points, params, closed):
 def square_corners(params, nb, bounds, closed=False):
     """方波的**转折点折线** [(x, y)]，x 横向比例、y 归一化高度。
 
-    一个周期（峰段 + 谷段）的构成：:
+    周期按**峰段 + 谷段**成对处理：
 
         峰平台 ──┐
-                 ╲   ← 斜折痕
-                  ╲__┴── 谷平台
-                        ╲
-                         └── 下一个峰
+                 ╲
+                  ╲____ 谷平台
+                       ╲
+                        └── 下一个峰平台
 
-    **饱满度**（与正弦波同一套语义：峰绕自己中心缩放）：
-    - 1.0  → 峰占周期 50%、谷占 50%、无斜边 = **纯方波**；
-    - 调大 → 峰平台横向吃掉更多周期（→92%），谷被挤到 →8%，中间出现斜折痕；
+    **饱满度**：峰平台宽度占整个周期（峰段+谷段）的比例：
+    - 1.0 → 峰 50%、谷 50%、无斜边 = **纯方波**；
+    - 调大 → 峰平台变宽（→92%），谷被挤窄，中间出现斜折痕；
     - 调小 → 峰平台变窄（→8%），谷变宽。
 
-    份额随饱满度**连续**变化（不是分段跳变），所以 2 / 4 / 8 各不相同。
+    x 严格递增：每个周期从上一周期的终点继续，不重新按段中心算。
     """
     bulge = max(params.bulge, 0.05)
     if bulge >= 1.0:
-        w = (bulge - 1.0) / bulge            # 0..1，平滑趋近 1
+        w = (bulge - 1.0) / bulge
     else:
-        w = -(1.0 - bulge)                    # 负值：朝“变窄”方向
+        w = -(1.0 - bulge)
 
-    # 峰平台占**周期**的份额。0.5 ± 0.42 → 0.92 / 0.08
-    t_frac = 0.50 + 0.42 * w
-    # 剩余份额在“谷平台”和“两侧斜边”之间分：
-    # 偏离纯方波越多，斜边占比越大（纯方波时斜边为 0，谷吃满剩余）
+    t_frac = 0.50 + 0.42 * w                # 峰平台占周期比例
     rest = 1.0 - t_frac
     c_frac = min(rest * 0.5, rest * 0.55 * abs(w))   # 单侧斜边
     b_frac = max(0.0, rest - 2.0 * c_frac)           # 谷平台
 
     pts = []
-    for seg in range(nb):
-        a, b = bounds[seg]
-        A = params.amplitude * _seg_amp(seg, nb, params)
-        sign = 1.0 if seg % 2 == 0 else -1.0
+    x = 0.0
+    i = 0
+    while i < nb:
+        A = params.amplitude * _seg_amp(i, nb, params)
+        sign = 1.0 if i % 2 == 0 else -1.0
         y = sign * A
 
-        if seg + 1 >= nb:
-            # 最后一段（开链奇数段数时）：直接一条水平线收尾
-            pts.append((a, y))
-            pts.append((b, y))
+        if i + 1 >= nb:
+            # 最后一段（开链奇数段数）：一条水平线收尾
+            pts.append((x, y))
+            pts.append((1.0, y))
             break
 
-        nxt = bounds[seg + 1]
-        A2 = params.amplitude * _seg_amp(seg + 1, nb, params)
+        # 一个周期 = 峰段 + 谷段。周期宽度固定为这两段的宽度之和，
+        # T/C/B 由它按份额切分，三者相加恒等于 P，所以 x 不会累积漂移。
+        A2 = params.amplitude * _seg_amp(i + 1, nb, params)
         y2 = -sign * A2
-
-        P = nxt[1] - a                        # 本周期的横向宽度
+        P = bounds[i + 1][1] - bounds[i][0]
         T, C, B = P * t_frac, P * c_frac, P * b_frac
-        cx = (a + b) * 0.5                    # 峰段中心（绕它缩放）
-        x0 = cx - T * 0.5                     # 峰平台起点
-        x1 = x0 + T                           # 峰平台终点
-        x2 = x1 + C                           # 斜边落回谷底
-        x3 = x2 + B                           # 谷平台终点
+        # 归一化：份额相加应恰为 1（浮点兜底）
+        total = T + C + B
+        if total > 1e-12:
+            k = P / total
+            T, C, B = T * k, C * k, B * k
 
-        pts.append((x0, y))
-        pts.append((x1, y))
-        pts.append((x2, y2))
-        pts.append((x3, y2))
-
-    if not closed and pts:
-        lo = min(p[0] for p in pts)
-        hi = max(p[0] for p in pts)
-        if lo < 0.0 or hi > 1.0:
-            # 开链：溢出的部分等比压回 [0,1]，形状比例保持不变
-            span = hi - lo
-            if span > 1e-9:
-                pts = [((x - lo) / span, y) for x, y in pts]
+        pts.append((x, y))                   # 峰平台起点
+        pts.append((x + T, y))               # 峰平台终点
+        pts.append((x + T + C, y2))          # 斜折痕落回谷底
+        x += T + C + B
+        pts.append((x, y2))                  # 谷平台终点
+        i += 2
     return pts
 
 

@@ -332,6 +332,27 @@ for amp in (0.1, 0.4, 1.0):
     assert abs(max(ys) - amp) < 1e-6 and abs(min(ys) + amp) < 1e-6,         f"振幅 {amp} 时方波应从 -{amp} 到 +{amp}，实际 {min(ys):.3f}..{max(ys):.3f}"
 print(f"  方波响应振幅：{heights[0]:.1f}/{heights[1]:.1f}/{heights[2]:.1f} ✓")
 
+# 3c) 顶点横向位置必须严格递增（不能交叉、不能重合）——用户实测遇到点打结
+# 根因曾是 square_corners 每个周期重新按段中心算 x，导致 x 回退。
+for cnt in (2, 4, 8):
+    for bulge in (1.0, 1.5, 2.0, 4.0):
+        q = wave_math.WaveParams()
+        q.count = cnt
+        q.amplitude = 0.4
+        q.shape = 'SQUARE'
+        q.bulge = bulge
+        q._edge_len = 2.0
+        N = 60
+        mv = wave_math.points_for(N, q, closed=False)
+        xs = [k / (N - 1) + du for k, (du, _y) in enumerate(mv)]
+        ys = [y for _, y in mv]
+        back = [i for i in range(N - 1) if xs[i + 1] < xs[i] - 1e-9]
+        assert not back,             f"count={cnt} bulge={bulge}: 顶点横向位置回退 {len(back)} 处（会打结）：{back[:5]}"
+        same = [i for i in range(N - 1)
+                if abs(xs[i + 1] - xs[i]) < 1e-12 and abs(ys[i + 1] - ys[i]) < 1e-12]
+        assert not same,             f"count={cnt} bulge={bulge}: 有 {len(same)} 对重合顶点（零长度边）"
+print("  顶点横向严格递增、无重合：count 2/4/8 × 饱满度 1.0/1.5/2.0/4.0 全部通过 ✓")
+
 # 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()
 q.count = 4
