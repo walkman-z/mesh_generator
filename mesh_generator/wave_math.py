@@ -86,19 +86,6 @@ def bump_count(params, closed):
     return max(2, n)
 
 
-def _warp(t, end):
-    """把 [0,1] 上的均匀位置按渐变重映射。
-
-    end = 1 时原样返回；end > 1 时 t 小的部分被压缩（起点那侧变窄）。
-    用幂函数实现：t^p，其中 p = log(end)/log(2)... 不直观，改用更稳的形式：
-        t' = t^(1/end)   —— end>1 时 t' 在 t 小时更小 → 起点侧段更窄
-    这样起点固定为 1 倍、终点为 end 倍，且单调。
-    """
-    if abs(end - 1.0) < 1e-9 or end <= 0.0:
-        return t
-    return t ** (1.0 / end)
-
-
 def segment_bounds(params, n_bumps):
     """每段的 [起点, 终点]（0..1），按两项渐变分配宽度。
 
@@ -152,38 +139,13 @@ def _seg_amp(seg, nb, params):
     return _grade(seg_t, params.amp_end, params.reverse_gradient) * amp_jitter(seg, params)
 
 
-def fold_width(params):
-    """【已废弃】旧的方形波折痕宽度。现在方波的形状由 square_corners() 定义，
-    宽度只由饱满度决定，**不使用中段占比 mid_width**。保留此函数仅为兼容旧记录。
+def wave_value(local, seg):
+    """正弦波形在段内的归一化值：峰段为正、谷段为负。
 
-    饱满度 1.0 时是 0：纯方波，折痕竖直。
-    饱满度放大时折痕展开成斜线 —— 这正是手工把方波“拉宽”的样子。
-
-    折痕必须有宽度才能做弧长均分：纯方波的折痕高度（2×振幅）常常比平台
-    还长（振幅 0.4、6 段时占 67% 的弧长），按弧长均分会把点全吸到折痕上。
+    方波不走这里 —— 它由 square_corners() 的转折点折线定义，
+    连斜折痕都是折线的一部分，不是段内函数。
     """
-    mw = min(max(params.mid_width, 0.05), 0.95)
-    return min(max(mw * 0.5 * (max(params.bulge, 1.0) - 1.0), 0.0), 0.45)
-
-
-def wave_value(local, seg, params):
-    """段内的归一化波形值：峰段为正、谷段为负。
-
-    - 正弦：`sin(π·local)`，两端 0、中间到 1，段与段之间平滑相接；
-    - 方形：前段是水平平台，末尾 fold_width() 那一段斜着过渡到下一段的
-      反号值。折痕宽度为 0 时就是纯方波（竖直跳变）。
-
-    两种波形共用同一套“段”，所以随机起伏、振幅渐变、单边模式都可以叠加。
-    """
-    if getattr(params, 'shape', 'SINE') == 'SQUARE':
-        fold = fold_width(params)
-        if fold <= 1e-9 or local <= 1.0 - fold:
-            y = 1.0
-        else:
-            t = min(max((local - (1.0 - fold)) / fold, 0.0), 1.0)
-            y = 1.0 - 2.0 * t
-    else:
-        y = sin(pi * local)
+    y = sin(pi * local)
     return -y if seg % 2 else y
 
 
@@ -224,11 +186,6 @@ def transform(u, params, n_bumps, bounds=None, local=None, seg=None):
         if seg is None:
             seg = min(int(u * n_bumps), n_bumps - 1)
 
-    # 方形波的“饱满度”已经由折痕宽度（fold_width）表达，不再叠加横向缩放：
-    # 再缩放一次会把点推出段外、相邻段互相穿插。
-    if getattr(params, 'shape', 'SINE') == 'SQUARE':
-        return a + local * span, wave_value(local, seg, params)
-
     # 中段 [c-half_m, c+half_m]，其余是过渡
     half_m = mw * 0.5
     lo, hi = 0.5 - half_m, 0.5 + half_m
@@ -252,7 +209,7 @@ def transform(u, params, n_bumps, bounds=None, local=None, seg=None):
 
     u_new = a + new_local * span
     # 段内的波形值：峰段为正、谷段为负（正弦或方形，见 wave_value）
-    return u_new, wave_value(local, seg, params)
+    return u_new, wave_value(local, seg)
 
 
 def _locate(u, bounds):
@@ -288,7 +245,7 @@ def _curve_point(u0, params, nb, bounds, rev, closed):
                                seg=seg)
     seg_t = seg / max(1, nb - 1) if nb > 1 else 0.0
     amp = params.amplitude * _grade(seg_t, params.amp_end, rev) * amp_jitter(seg, params)
-    return u0 + (u_new - u), _apply_mode(y_local, params) * amp
+    return u0 + (u_new - u), _apply_mode(y_local, params, amp)
 
 
 def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len,
@@ -347,12 +304,20 @@ def _resample_even(n_points, params, nb, bounds, rev, closed, edge_len,
     return out
 
 
-def _apply_mode(y, params):
-    """把 [−1,1] 的波形按模式映射成位移系数。"""
+def _apply_mode(y, params, amp=1.0):
+    """把**归一化**波形值 y（±1）按模式映射成最终的法向位移。
+
+    - 对称：y × amp（峰 +amp、谷 -amp）；
+    - 单边：把 [-1,+1] 映射到 [0,+1] 再乘 amp —— 峰停在原位、谷推出一倍振幅；
+    - flip：整体取反。
+
+    调用方必须传**归一化** y 和该段的振幅 amp，不要预先乘好振幅再传进来，
+    否则单边模式会按错误的量程换算（曾导致方波得到 +0.3..+0.7 的偏置）。
+    """
     if params.one_side:
-        v = 0.5 * (1.0 - y)         # 峰 → 0；谷 → 1
-        return -v if params.flip else v
-    return -y if params.flip else y
+        v = 0.5 * (1.0 - y)             # 峰(+1) → 0；谷(-1) → 1
+        return (-v if params.flip else v) * amp
+    return (-y if params.flip else y) * amp
 
 
 def points_for(n_points, params, closed):
@@ -383,21 +348,6 @@ def points_for(n_points, params, closed):
         return _square_points(n_points, params, closed, nb, bounds, edge_len)
 
     xs, ys = [], []
-    if params.even_arc and getattr(params, 'shape', 'SINE') == 'SQUARE':
-        # 方形波按**水平长度**均分，不按三维弧长。
-        # 它的折痕是竖直的、高度可达 2×振幅，占去了大部分三维弧长；
-        # 按三维弧长均分会把七八个点堆在同一条竖直折痕上（x 几乎相同），
-        # 折起来就是一堵薄墙。对 UV 展开来说，正确的度量本来就是水平展开
-        # 长度——竖直折痕在展开后宽度为 0，不该分到点。
-        samples = _resample_even(n_points, params, nb, bounds, rev, closed,
-                                 edge_len, vertical=False)
-        for k, (x, y) in enumerate(samples):
-            u0 = (k / n_points) if closed else (
-                k / (n_points - 1) if n_points > 1 else 0.0)
-            xs.append(x - u0)
-            ys.append(y)
-        return list(zip(xs, ys))
-
     if params.even_arc:
         # 沿曲线按等弧长重排横向位置
         samples = _resample_even(n_points, params, nb, bounds, rev, closed, edge_len)
@@ -548,7 +498,8 @@ def _square_points(n_points, params, closed, nb, bounds, edge_len):
     for k, (x, y) in enumerate(sel):
         u0 = (k / n_points) if closed else (
             k / (n_points - 1) if n_points > 1 else 0.0)
-        out.append((x - u0, _apply_mode(y, params)))
+        out.append((x - u0, _apply_mode(y / (abs(params.amplitude) or 1.0),
+                                       params, params.amplitude)))
     return out
 
 

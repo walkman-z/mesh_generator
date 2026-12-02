@@ -353,6 +353,27 @@ for cnt in (2, 4, 8):
         assert not same,             f"count={cnt} bulge={bulge}: 有 {len(same)} 对重合顶点（零长度边）"
 print("  顶点横向严格递增、无重合：count 2/4/8 × 饱满度 1.0/1.5/2.0/4.0 全部通过 ✓")
 
+# 3d) 单边模式：两种波形都必须落在 [0, +振幅]，且彼此一致
+# 曾经的 bug：方波的 y 已乘过振幅，_apply_mode 却按 [-1,1] 换算，
+# 得到 +0.3..+0.7 这种偏置结果。
+for shape in ('SINE', 'SQUARE'):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.4
+    q.shape = shape
+    q.one_side = True
+    q._edge_len = 2.0
+    ys = [y for _, y in wave_math.points_for(40, q, closed=False)]
+    assert min(ys) > -1e-6, f"{shape} 单边不该有负值：{min(ys):.4f}"
+    # 正弦采样未必精确落在峰顶，留 1% 容差；重点是**不能**出现 +0.7 那种偏置
+    assert abs(max(ys) - 0.4) < 0.01,         f"{shape} 单边应到 +0.4，实际 {max(ys):.4f}（若得到 +0.7 说明按错了量程）"
+
+    q.flip = True
+    ys = [y for _, y in wave_math.points_for(40, q, closed=False)]
+    assert max(ys) < 1e-6, f"{shape} 单边+反转不该有正值：{max(ys):.4f}"
+    assert abs(min(ys) + 0.4) < 0.01, f"{shape} 单边+反转应到 -0.4，实际 {min(ys):.4f}"
+print("  单边模式：正弦与方波都落在 [0, +振幅]，反转后 [-振幅, 0] ✓")
+
 # 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()
 q.count = 4
