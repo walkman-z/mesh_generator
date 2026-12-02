@@ -406,30 +406,42 @@ for cnt in (2, 4):
             assert mid_on, f"count={cnt} 饱满度={bulge}: 打开均分时斜边应有中间点"
 print("  关闭均分：斜边上不排点（点只落在水平平台上）；打开均分：斜边有中间点 ✓")
 
-# 3f) 波间空闲：单边模式下每个波之间留一段笔直区
-def _wave_span(gap, n=200):
-    """返回 (鼓起点的比例, 笔直点的比例)。用参数等分模式看纯形状。"""
+# 3f) 波间空闲：**不改变波峰形状**，只在波之间插入笔直区
+def _peak_span_and_straight(gap):
     q = wave_math.WaveParams()
     q.count = 4
     q.amplitude = 0.3
-    q.one_side = True
+    q.bulge = 1.0
     q.gap = gap
+    q._edge_len = 2.0
     q.even_arc = False
-    ys = [y for _, y in wave_math.points_for(n, q, closed=False)]
-    straight = sum(1 for y in ys if abs(y) < 1e-6)
-    return 1.0 - straight / n, straight / n
+    n = 200
+    mv = wave_math.points_for(n, q, closed=False)
+    xs = [k / (n - 1) + du for k, (du, _y) in enumerate(mv)]
+    ys = [y for _, y in mv]
+    hits = [xs[k] for k in range(n) if ys[k] > 0.15 and xs[k] < 0.4]
+    span = (max(hits) - min(hits)) if hits else 0.0
+    straight = sum(1 for y in ys if abs(y) < 1e-6) / n
+    return span, max(ys), straight
 
-straight_ratio = []
-for gap in (0.0, 0.2, 0.4, 0.6):
-    _, st = _wave_span(gap)
-    straight_ratio.append(st)
-    # 空隙越多，笔直区占比应越大，且大致等于 gap
-    assert abs(st - gap) < 0.12,         f"gap={gap}: 笔直区应约占 {gap:.0%}，实际 {st:.0%}"
-assert straight_ratio[0] < 0.05, f"gap=0 不应有明显笔直区：{straight_ratio[0]:.2f}"
-print(f"  波间空闲：笔直区占比 {['%.0f%%' % (r * 100) for r in straight_ratio]}"
-      f"（对应 gap 0 / 0.2 / 0.4 / 0.6）✓")
+spans, heights, straights = [], [], []
+for gap in (0.0, 0.2, 0.4):
+    sp, h, st = _peak_span_and_straight(gap)
+    spans.append(sp)
+    heights.append(h)
+    straights.append(st)
 
-# 空隙里的点必须**完全不动**（不鼓起、也不横向滑动）
+# 关键：三个档位的峰跨度必须**完全相同**（波峰形状不被改变）
+assert max(spans) - min(spans) < 1e-9,     f"波间空闲不该改变波峰宽度：{spans}"
+assert max(heights) - min(heights) < 1e-6,     f"波间空闲不该改变波峰高度：{heights}"
+# 同时笔直区应变多
+assert straights[0] < 0.05, f"gap=0 不该有笔直区：{straights[0]:.2f}"
+assert straights[0] < straights[1] < straights[2],     f"gap 越大笔直区应越多：{straights}"
+print(f"  波间空闲不改变波峰：峰跨度恒为 {spans[0]:.4f}、峰高恒为 {heights[0]:.3f}"
+      f"（gap 0/0.2/0.4）✓")
+print(f"  笔直区随 gap 增加：{['%.0f%%' % (s * 100) for s in straights]} ✓")
+
+# 空隙里的点必须完全不动（y=0 且不横向滑动）
 q = wave_math.WaveParams()
 q.count = 4
 q.amplitude = 0.3
@@ -437,12 +449,12 @@ q.one_side = True
 q.gap = 0.5
 q.even_arc = False
 mv = wave_math.points_for(80, q, closed=False)
-moved_in_gap = [(k, round(du, 6), round(y, 6)) for k, (du, y) in enumerate(mv)
-                if abs(y) < 1e-9 and abs(du) > 1e-9]
-assert not moved_in_gap, f"空隙里的点不该滑动：{moved_in_gap[:3]}"
+moved = [(k, round(du, 6)) for k, (du, y) in enumerate(mv)
+         if abs(y) < 1e-9 and abs(du) > 1e-9]
+assert not moved, f"空隙里的点不该滑动：{moved[:3]}"
 print("  空隙里的点完全不动（y=0 且不横向滑动）✓")
 
-# gap=0 与不加 gap 参数完全一致（保持向后兼容）
+# gap=0 与原行为完全一致
 a = wave_math.points_for(60, wave_math.WaveParams(), closed=False)
 q0 = wave_math.WaveParams(); q0.gap = 0.0
 b = wave_math.points_for(60, q0, closed=False)

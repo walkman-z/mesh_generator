@@ -113,14 +113,18 @@ def segment_bounds(params, n_bumps):
         w = (w_end ** t) / (c_end ** t)
         weights.append(w)
     total = sum(weights) or 1.0
-    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 0.85)
+    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 1.0)
+
+    # **每段宽度保持不变**（波峰的形状、宽度都不变），在段与段之间插入空隙。
+    # 整个波形会因此比原边长（末尾可能超出 1.0），这是“把波拉开”的必然结果 ——
+    # 顶点只会沿边滑动，超出部分在应用时会自然被限制在网格边上。
+    spans = [w / total for w in weights]
     bounds, acc = [], 0.0
-    for w in weights:
-        span = w / total
-        # 段内只让 (1-gap) 的部分起伏，剩下的是段末的空隙（保持笔直）
-        active = span * (1.0 - gap)
-        bounds.append((acc, acc + active))
-        acc += span
+    for span in spans:
+        a = acc
+        b = acc + span
+        bounds.append((a, b))
+        acc = b + span * gap               # 段末空隙（按该段宽度的比例）
     return bounds
 
 
