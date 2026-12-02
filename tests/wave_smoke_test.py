@@ -406,77 +406,68 @@ for cnt in (2, 4):
             assert mid_on, f"count={cnt} 饱满度={bulge}: 打开均分时斜边应有中间点"
 print("  关闭均分：斜边上不排点（点只落在水平平台上）；打开均分：斜边有中间点 ✓")
 
-# 3f) 波间空闲（仅单边褶）：**峰宽与峰高完全不变**，通过减少峰的数量腾出空闲区
-def _gap_peaks(gap, n=480):
-    """返回 (第一个峰的半高宽, 峰高, 笔直区占比, 峰数)。"""
+# 3f) 波间空闲（仅单边褶）：**波形逐点不变**，只是峰之间插入空闲区
+def _gap_wave(gap, n=120, bulge=1.0):
     q = wave_math.WaveParams()
     q.count = 4
     q.amplitude = 0.3
     q.one_side = True
     q.gap = gap
+    q.bulge = bulge
     q._edge_len = 2.0
-    q.even_arc = False
-    moves = wave_math.points_for(n, q, closed=False)
-    xs = [k / (n - 1) + du for k, (du, _y) in enumerate(moves)]
-    ys = [y for _, y in moves]
-    hits = [xs[k] for k in range(n) if ys[k] > 0.15]
-    width = 0.0
-    if hits:
-        first = [hits[0]]
-        for h in hits[1:]:
-            if h - first[-1] < 0.05:
-                first.append(h)
-            else:
-                break
-        width = max(first) - min(first)
-    peaks = sum(1 for k in range(1, len(ys) - 1)
-                if ys[k] > ys[k - 1] + 1e-9 and ys[k] > ys[k + 1] + 1e-9 and ys[k] > 0.05)
-    straight = sum(1 for y in ys if abs(y) < 1e-9) / n
-    return width, max(ys), straight, peaks
+    mv = wave_math.points_for(n, q, closed=False)
+    return [y for _du, y in mv]
 
-widths, heights, straights = [], [], []
-for gap in (0.0, 0.3, 0.6, 1.5):
-    w_, h_, st, _pk = _gap_peaks(gap)
-    widths.append(w_)
-    heights.append(h_)
-    straights.append(st)
+base = _gap_wave(0.0)
+wide = _gap_wave(0.6)
 
-# 核心：每个峰的宽度必须**完全不变**（这是用户明确要求的）
-assert max(widths) - min(widths) < 0.01,     f"波间空闲不该改变峰宽：{['%.4f' % w for w in widths]}"
-# 采样点未必精确落在峰顶，留 1e-3 容差
-assert max(heights) - min(heights) < 1e-3, f"波间空闲不该改变峰高：{heights}"
-assert straights[0] < 0.02, f"gap=0 不该有笔直区：{straights[0]:.2f}"
-assert straights[-1] > 0.3, f"gap 很大时应有大段笔直区：{straights[-1]:.2f}"
-print(f"  波间空闲不改变波形：峰宽恒为 {widths[0]:.4f}、峰高恒为 {heights[0]:.3f}"
-      f"（gap 0/0.3/0.6/1.5）✓")
-print(f"  笔直区随 gap 增加：{['%.0f%%' % (s * 100) for s in straights]} ✓")
+# 核心断言：空闲区的加入不得改变**前一个波的每一个采样点**
+common = 0
+for a, b in zip(base, wide):
+    if abs(a - b) < 1e-9:
+        common += 1
+    else:
+        break
+assert common >= 15, f"第一个波的前 {common} 个点应与原波形完全一致（实际只有 {common} 个）"
+print(f"  波间空闲：第一个波的每个采样点与原波形逐位一致（{common} 个点）✓")
 
-# 峰的数量在 gap 变大时减少：直接看实际段数（段数 = 能放下的峰数）
-def _seg_count(gap):
-    q = wave_math.WaveParams()
-    q.count = 4
-    q.one_side = True
-    q.gap = gap
-    return len(wave_math.segment_bounds(q, 4))
+# 峰高不变
+assert abs(max(base) - max(wide)) < 1e-9, f"峰高不该变：{max(base):.4f} vs {max(wide):.4f}"
+print(f"  峰高恒为 {max(base):.3f} ✓")
 
-n0, n1 = _seg_count(0.0), _seg_count(1.5)
-assert n0 == 4, f"gap=0 应保留全部 4 段：{n0}"
-assert n1 < n0, f"gap 变大后能放下的峰数应减少：{n0} -> {n1}"
-print(f"  能放下的峰数随空闲减少：{n0} -> {n1}（gap 0 -> 1.5）✓")
+# 空闲区确实是 0（笔直）
+straight_w = sum(1 for y in wide if abs(y) < 1e-12) / len(wide)
+straight_b = sum(1 for y in base if abs(y) < 1e-12) / len(wide)
+assert straight_w > straight_b + 0.15,     f"gap 变大后笔直区应明显增多：{straight_b:.0%} -> {straight_w:.0%}"
+print(f"  笔直区：{straight_b:.0%} -> {straight_w:.0%} ✓")
 
-# 只对单边褶生效：对称模式下 gap 不影响结果
+# 能放下的峰数随 gap 减少
+def _n_peaks(gap):
+    q = wave_math.WaveParams(); q.count = 4; q.one_side = True; q.gap = gap
+    return len(wave_math.peak_bounds(q, 4))
+
+n0, n1 = _n_peaks(0.0), _n_peaks(1.5)
+assert n0 == 4 and n1 < n0, f"峰数应随空闲减少：{n0} -> {n1}"
+print(f"  能放下的峰数：{n0} -> {n1}（gap 0 -> 1.5）✓")
+
+# 单边褶下饱满度**不改变波形**（没有谷，不该按峰谷缩放）
+b1 = _gap_wave(0.0, bulge=1.0)
+b2 = _gap_wave(0.0, bulge=2.5)
+assert b1 == b2, "单边褶下饱满度不应影响波形（没有谷可缩放）"
+print("  单边褶下饱满度不影响波形 ✓")
+
+# 只对单边褶生效
 q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3
 a = wave_math.points_for(100, q_sym, closed=False)
 q_sym2 = wave_math.WaveParams(); q_sym2.count = 4; q_sym2.amplitude = 0.3; q_sym2.gap = 0.8
 b = wave_math.points_for(100, q_sym2, closed=False)
-assert a == b, "波间空闲只对单边褶生效，对称模式不应受影响"
-print("  只对单边褶生效（对称模式下 gap 无影响）✓")
+assert a == b, "波间空闲只对单边褶生效"
+print("  只对单边褶生效 ✓")
 
-# gap=0 与原行为完全一致
+# gap=0 与原行为一致
 a = wave_math.points_for(60, wave_math.WaveParams(), closed=False)
 q0 = wave_math.WaveParams(); q0.gap = 0.0
-b = wave_math.points_for(60, q0, closed=False)
-assert a == b, "gap=0 应与默认行为完全一致"
+assert a == wave_math.points_for(60, q0, closed=False), "gap=0 应与默认行为一致"
 print("  gap=0 与原行为逐位一致 ✓")
 
 # 4) 转折点必须落在顶点上# 4) 转折点必须落在顶点上

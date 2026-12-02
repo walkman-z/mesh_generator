@@ -113,39 +113,31 @@ def segment_bounds(params, n_bumps):
         w = (w_end ** t) / (c_end ** t)
         weights.append(w)
     total = sum(weights) or 1.0
-    gap = min(max(getattr(params, 'gap', 0.0), 0.0), 3.0)
-
-    # ---- 波间空闲（只用于单边褶）----
-    # 单边褶里“谷段”本来就被映射成平直，所以波形是一串**峰 + 平直**。
-    # 空闲不能靠压窄波峰实现（那样波形就变了），而是：
-    #   每个波峰保持**原来的绝对宽度**，在它后面追加一段平直（= 空闲），
-    #   于是能放下的波峰数量变少 —— 这正是用户要的效果。
-    #
-    # 具体：每段的“活跃宽度”固定为 1/nb（与 gap 无关），
-    #       周期 = 活跃宽度 × (1+gap)，
-    #       能放下的段数 nb_eff = floor(1 / 周期)，
-    #       剩余宽度均摊到每个周期末尾。
-    nb = len(weights)
-    if gap > 1e-9 and getattr(params, 'one_side', False):
-        active = 1.0 / nb
-        period = active * (1.0 + gap)
-        nb_eff = max(2, int(1.0 / period + 1e-9))
-        leftover = max(0.0, 1.0 - nb_eff * period)
-        extra = leftover / nb_eff
-        bounds, acc = [], 0.0
-        for _ in range(nb_eff):
-            a = acc
-            b = acc + active
-            bounds.append((a, b))
-            acc = b + active * gap + extra
-        return bounds
-
-    # 没有空闲（或不是单边褶）：原来的等分
+    spans = [w / total for w in weights]
     bounds, acc = [], 0.0
-    for w in weights:
-        span = w / total
+    for span in spans:
         bounds.append((acc, acc + span))
         acc += span
+    return bounds
+
+
+def peak_bounds(params, n_peaks):
+    """**单边褶**的段划分：每个段是一个独立的峰，不是峰谷交替。
+
+    返回 [(峰起点, 峰终点)]。峰宽固定（= 1/n_peaks），
+    gap 让峰后面多一段平直区 —— 因此能放下的峰数会变少，
+    但**每个峰的宽度和形状完全不变**。
+    """
+    gap = max(0.0, getattr(params, 'gap', 0.0))
+    unit = 1.0 / max(1, n_peaks)          # 一个峰的基准宽度
+    period = unit * (1.0 + gap)           # 峰 + 空闲
+    n_fit = max(1, int(1.0 / period + 1e-9))
+    leftover = max(0.0, 1.0 - n_fit * period) / n_fit
+
+    bounds, acc = [], 0.0
+    for _ in range(n_fit):
+        bounds.append((acc, acc + unit))
+        acc += unit + unit * gap + leftover
     return bounds
 
 
@@ -278,6 +270,27 @@ def _in_gap(u, bounds, gap):
     return False
 
 
+def _curve_peak(u0, params, bounds, rev):
+    """单边褶在参数位置 u0 处的 (横向滑动量, 法向位移)。
+
+    每个段都是一个完整的峰：段内 y = sin(π·local) × 振幅，
+    段外（空闲区）y = 0 且完全不滑动。**饱满度不参与** ——
+    它控制的是峰谷交替时的横向缩放，单边褶里没有谷，不适用。
+    """
+    nb = len(bounds)
+    for seg, (a, b) in enumerate(bounds):
+        span = b - a
+        if u0 < a - 1e-12:
+            return 0.0, 0.0                 # 第一个峰之前的空隙
+        if u0 <= b + 1e-12:
+            local = (u0 - a) / span if span > 1e-12 else 0.0
+            local = min(max(local, 0.0), 1.0)
+            amp = params.amplitude * _seg_amp(seg, nb, params)
+            y = sin(pi * local) * amp
+            return 0.0, (-y if params.flip else y)
+    return 0.0, 0.0                     # 最后一个峰之后的空隙
+
+
 def _curve_point(u0, params, nb, bounds, rev, closed):
     """参数位置 u0 处，波形把点推到的**绝对横向位置** x 与法向位移 y。
 
@@ -393,11 +406,23 @@ def points_for(n_points, params, closed):
     """
     if n_points <= 0:
         return []
+    if params.one_side:
+        # **单边褶**：整条边是一串独立的峰（没有谷段）。
+        # 段的划分与峰谷交替完全不同，所以单独算。
+        # 不做等弧长重采样 —— 重采样会把峰顶切到采样点之间，波形就变了。
+        bounds = peak_bounds(params, bump_count(params, closed))
+        rev = params.reverse_gradient
+        xs, ys = [], []
+        for k in range(n_points):
+            u0 = (k / n_points) if closed else (
+                k / (n_points - 1) if n_points > 1 else 0.0)
+            x, y = _curve_peak(u0, params, bounds, rev)
+            xs.append(x - u0)
+            ys.append(y)
+        return list(zip(xs, ys))
+
     nb = bump_count(params, closed)
     bounds = segment_bounds(params, nb)
-    # 波间空闲会减少实际段数（波峰宽度不变、峰数变少），
-    # 后面所有“按段定位”的计算都必须用**实际段数**。
-    nb = len(bounds)
     rev = params.reverse_gradient
     edge_len = params._edge_len if params._edge_len else 1.0
 
