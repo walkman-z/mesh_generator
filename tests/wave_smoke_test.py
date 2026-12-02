@@ -508,12 +508,37 @@ for shape in ('SINE', 'SQUARE'):
     assert widths[0] < widths[1],         f"{shape}: 饱满度调大应让峰/平台变宽，实际 {widths}"
     print(f"  {shape} 单边褶的饱满度生效：峰宽 {widths}（bulge 0.5/1.0/2.0）✓")
 
-# 方波单边褶即使 gap=0 也必须保留下降沿（不能整条边变成一块鼓起）
-sq0 = _one_side_wave('SQUARE', 1.0, gap=0.0)
-dips = sum(1 for k in range(1, len(sq0) - 1)
-           if sq0[k] < sq0[k - 1] - 1e-9)
-assert dips >= 3, f"方波单边褶应有下降沿，实际只有 {dips} 处"
-print(f"  方波单边褶在 gap=0 时仍有明显下降沿（{dips} 处）✓")
+# 方波单边褶的饱满度语义：**峰平台和空隙平台各自绕中心缩放**。
+#   - 有空隙时（gap>0），调大饱满度 → 平台变宽、空隙变窄；
+#   - 没空隙时（gap=0）整条边都是平台（这是正确的，不是 bug）。
+def _sq_counts(bulge, gap, n=200):
+    q = wave_math.WaveParams()
+    q.count = 4
+    q.amplitude = 0.3
+    q.one_side = True
+    q.shape = 'SQUARE'
+    q.bulge = bulge
+    q.gap = gap
+    q._edge_len = 2.0
+    ys = [y for _du, y in wave_math.points_for(n, q, closed=False)]
+    flat = sum(1 for y in ys if abs(y - 0.3) < 0.005)
+    zero = sum(1 for y in ys if abs(y) < 0.005)
+    return flat, zero
+
+counts = []
+for bulge in (0.5, 1.0, 2.0):
+    flat, zero = _sq_counts(bulge, 0.6)
+    counts.append(flat)
+assert counts[0] < counts[1] < counts[2],     f"gap>0 时饱满度调大应让平台变宽：{counts}"
+print(f"  方波单边褶 + 空隙：平台采样点 {counts}（bulge 0.5/1.0/2.0，空隙相应变窄）✓")
+
+# bulge=1 + gap=0：整条边都是平台（没有空隙 → 看不成方波，属预期）
+flat0, zero0 = _sq_counts(1.0, 0.0)
+assert zero0 == 0, f"gap=0 且 bulge=1 时不该有空隙：{zero0}"
+# bulge<1 + gap=0：平台变窄、自然出现空隙
+flat_s, zero_s = _sq_counts(0.5, 0.0)
+assert zero_s > 0, f"gap=0 且 bulge=0.5 时平台变窄、应出现空隙：{zero_s}"
+print(f"  gap=0 时：bulge=1 全平台；bulge=0.5 平台收窄、出现 {zero_s} 个空隙点 ✓")
 
 # 只对单边褶生效
 q_sym = wave_math.WaveParams(); q_sym.count = 4; q_sym.amplitude = 0.3

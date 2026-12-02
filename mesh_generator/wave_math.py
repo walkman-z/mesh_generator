@@ -282,30 +282,8 @@ def peak_shape(local, seg, params):
     返回 (归一化高度, 横向偏移)。横向偏移是该点在段内的新位置比例，
     段内不再等分时用它重新分配。
     """
-    shape = getattr(params, 'shape', 'SINE')
     bulge = max(params.bulge, 0.05)
     mw = min(max(params.mid_width, 0.05), 0.95)
-
-    if shape == 'SQUARE':
-        # 方波单边褶：**每个峰都必须有下降沿**，否则相邻平台首尾相接、
-        # 整条边变成一块鼓起（gap=0 时就是这种情况）。
-        # 所以平台最多占段宽的 70%，留 30% 给两侧折痕：
-        #   bulge = 1.0 → 平台 70%（标准方波）
-        #   bulge < 1   → 平台更窄、折痕更缓
-        #   bulge > 1   → 平台趋近 70% 上限（再宽就没下降沿了）
-        # bulge >= 1 → 平台 70%（上限，再宽就没下降沿了）
-        # bulge <  1 → 平台按比例收窄
-        plateau = 0.70 if bulge >= 1.0 else 0.70 * bulge
-        plateau = min(max(plateau, 0.04), 0.70)
-        half = plateau * 0.5
-        d = abs(local - 0.5)
-        if d <= half:
-            return 1.0, local                     # 平台内
-        rest = 0.5 - half
-        if rest <= 1e-9:
-            return 0.0, local
-        t = (d - half) / rest
-        return max(0.0, 1.0 - t), local
 
     # 正弦：饱满度让峰**横向变宽**（与对称模式语义一致）。
     # 做法：把段内比例 local 反向压缩 —— 峰的两个零点往外推，
@@ -335,12 +313,81 @@ def peak_shape(local, seg, params):
     return y, local
 
 
+def one_side_square(u0, params, bounds):
+    """单边褶的方波：**峰平台和空隙平台各自绕自己的中心缩放**。
+
+    与对称模式的方波语义一致 —— 只是“谷”变成了 y=0 的空隙区：
+    - bulge = 1.0: 峰平台占满段、空隙占满空隙区（标准方波）
+    - bulge > 1.0: 峰平台与空隙平台**同时变宽**、互相重叠，
+      斜边在 x 上折返（不再是单调函数）
+    - bulge < 1.0: 两者同时变窄
+
+    返回该点的 (绝对横向位置, 法向位移)。
+    """
+    nb = len(bounds)
+    bulge = max(params.bulge, 0.05)
+
+    def period(i):
+        """第 i 个周期：峰段 + 其后的空隙。返回 (峰段, 空隙段)。"""
+        a, b = bounds[i]
+        if i + 1 < nb:
+            g = (b, bounds[i + 1][0])
+        else:
+            g = (b, 1.0)
+        return (a, b), g
+
+    # 按周期顺序查找：每个周期内先判峰平台、再判空隙平台、最后斜边
+    for i in range(nb):
+        (a, b), (g0, g1) = period(i)
+        if i + 1 < nb:
+            period_end = bounds[i + 1][0]
+        else:
+            period_end = 1.0
+        # 这个周期的参数范围 = [a, next 峰起点)
+        if u0 < a - 1e-12 or u0 > period_end + 1e-12:
+            continue
+        if i + 1 < nb and u0 >= bounds[i + 1][0] - 1e-12:
+            continue
+
+        amp = params.amplitude * _seg_amp(i, nb, params)
+
+        # 峰平台：绕段中心缩放 bulge
+        c_p = (a + b) * 0.5
+        h_p = (b - a) * bulge * 0.5
+        p_lo, p_hi = c_p - h_p, c_p + h_p
+
+        # 空隙平台：绕空隙中心缩放 bulge
+        c_g = (g0 + g1) * 0.5
+        h_g = (g1 - g0) * bulge * 0.5 if g1 - g0 > 1e-9 else 0.0
+        q_lo, q_hi = c_g - h_g, c_g + h_g
+
+        if p_lo <= u0 <= p_hi:
+            return u0, (-amp if params.flip else amp)
+        if q_lo <= u0 <= q_hi:
+            return u0, 0.0
+        # 斜边（峰平台 → 空隙平台）
+        if u0 < p_lo:
+            t = (u0 - a) / max(p_lo - a, 1e-9)
+            t = min(max(t, 0.0), 1.0)
+            y = amp * t
+        else:
+            t = (u0 - p_hi) / max(g0 - p_hi, 1e-9)
+            t = min(max(t, 0.0), 1.0)
+            y = amp * (1.0 - t)
+        return u0, (-y if params.flip else y)
+
+    return u0, 0.0
+
+
 def _curve_peak(u0, params, bounds, rev):
     """单边褶在参数位置 u0 处的 (绝对横向位置, 法向位移)。
 
     每个段是一个完整的峰；段外是空闲区（y=0、不移动）。
     波形与饱满度的语义由 peak_shape() 决定，正弦和方波都支持。
     """
+    if getattr(params, 'shape', 'SINE') == 'SQUARE':
+        return one_side_square(u0, params, bounds)
+
     nb = len(bounds)
     for seg, (a, b) in enumerate(bounds):
         span = b - a
