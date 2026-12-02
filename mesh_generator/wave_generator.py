@@ -74,7 +74,7 @@ def wave_props(update=None):
             name="点按弧长均分", default=_D.even_arc,
             description="开启：顶点沿波形曲线等距分布，振幅大时峰谷之间也有点，"
                         "展开 UV 不会拉伸（代价是横向间距不再相等）。"
-                        "关闭：顶点横向严格等距，但振幅大时点会集中在峰顶", **options),
+                        "关闭：点只落在水平平台上、斜边上不排点，横向等距", **options),
 
         # --- 渐变（从边的一端到另一端，起点固定 1 倍、终点是这里填的倍数）---
         'width_end': FloatProperty(

@@ -383,6 +383,29 @@ for cnt in (2, 4, 8):
         assert not same, f"count={cnt} 饱满度={bulge}: 有 {len(same)} 对重合顶点"
 print("  无零长度边：count 2/4/8 × 饱满度 0.5/1.0/2.0 ✓")
 
+# 3e) 关闭「点按弧长均分」时，**斜边上不排点**（点只落在水平平台上）
+for cnt in (2, 4):
+    for bulge in (0.5, 1.5, 2.0):
+        q = wave_math.WaveParams()
+        q.count = cnt
+        q.amplitude = 0.4
+        q.shape = 'SQUARE'
+        q.bulge = bulge
+        q._edge_len = 2.0
+        q.even_arc = False
+        mv = wave_math.points_for(40, q, closed=False)
+        ys = [y for _du, y in mv]
+        mid = [y for y in ys if 1e-6 < abs(abs(y) - 0.4)]
+        assert not mid,             f"count={cnt} 饱满度={bulge}: 关闭均分后斜边上还有 {len(mid)} 个中间点"
+
+        # 同一组参数，打开均分时斜边应该有中间点（对照）
+        q.even_arc = True
+        ys_on = [y for _du, y in wave_math.points_for(40, q, closed=False)]
+        mid_on = [y for y in ys_on if 1e-6 < abs(abs(y) - 0.4)]
+        if bulge > 1.0:
+            assert mid_on, f"count={cnt} 饱满度={bulge}: 打开均分时斜边应有中间点"
+print("  关闭均分：斜边上不排点（点只落在水平平台上）；打开均分：斜边有中间点 ✓")
+
 # 4) 转折点必须落在顶点上# 4) 转折点必须落在顶点上
 q = wave_math.WaveParams()
 q.count = 4

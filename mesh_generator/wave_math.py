@@ -427,9 +427,10 @@ def _square_points(n_points, params, closed, nb, bounds, edge_len):
     """方波布点：**转折点必须落在顶点上**，其余按开关决定怎么补。
 
     - `even_arc` 开：补点按**弧长**比例分配 → 三维间距均匀，
-      竖直折痕（弧长很长）也会分到点；
-    - `even_arc` 关：补点按**横向宽度**分配 → 横向等距，
-      竖直折痕横向宽为 0，因此只有两端转折点、中间不补点。
+      斜边（弧长很长）也会分到点；
+    - `even_arc` 关：**斜边上一个点都不排**，所有补点都落在水平平台上
+      （按平台横向宽度分配）。这样 UV 上是纯粹的横向分段，
+      斜边只保留两端的转折点、作为一条直线棱。
 
     转折点始终占用顶点（棱角不能被切掉），所以两种模式下形状一致，
     只有点密度分布不同。
@@ -438,16 +439,17 @@ def _square_points(n_points, params, closed, nb, bounds, edge_len):
     if len(pts) < 2:
         return [(0.0, 0.0)] * n_points
 
-    # 每段的权重：均分开按弧长，均分关按横向宽度
-    if params.even_arc:
-        lens = []
-        for i in range(len(pts) - 1):
-            dx = (pts[i + 1][0] - pts[i][0]) * edge_len
-            dy = pts[i + 1][1] - pts[i][1]
+    # 每段的权重：
+    # - 均分开：按弧长（斜边很长，会分到点，三维间距均匀）；
+    # - 均分关：斜边权重为 0（不排点），只按平台的横向宽度分配。
+    lens = []
+    for i in range(len(pts) - 1):
+        dx = abs(pts[i + 1][0] - pts[i][0]) * edge_len
+        dy = abs(pts[i + 1][1] - pts[i][1])
+        if params.even_arc:
             lens.append(math.hypot(dx, dy))
-    else:
-        lens = [abs(pts[i + 1][0] - pts[i][0]) * edge_len
-                for i in range(len(pts) - 1)]
+        else:
+            lens.append(dx if dy < 1e-12 else 0.0)
 
     cum = [0.0]
     for L in lens:
