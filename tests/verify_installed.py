@@ -57,7 +57,7 @@ def main():
     from mesh_generator import (bolt_presets, bow_presets, button_presets,
                                 fan_presets, gear_presets, gem_presets,
                                 nut_presets, presets, star_presets,
-                                umbrella_presets)
+                                umbrella_presets, glasses_presets)
 
     mesh_generator.register()
     count = 0
@@ -66,7 +66,8 @@ def main():
                      bpy.ops.meshgen.add_star, bpy.ops.meshgen.add_gem,
                      bpy.ops.meshgen.add_fan, bpy.ops.meshgen.add_umbrella,
                      bpy.ops.meshgen.add_gear, bpy.ops.meshgen.add_bolt,
-                     bpy.ops.meshgen.add_nut, bpy.ops.meshgen.add_button):
+                     bpy.ops.meshgen.add_nut, bpy.ops.meshgen.add_button,
+                     bpy.ops.meshgen.add_glasses):
         assert operator() == {'FINISHED'}
         count += 1
     # 全部预设都要能生成
@@ -79,7 +80,8 @@ def main():
                                 ("add_gear", gear_presets),
                                 ("add_bolt", bolt_presets),
                                 ("add_nut", nut_presets),
-                                ("add_button", button_presets)):
+                                ("add_button", button_presets),
+                                ("add_glasses", glasses_presets)):
         op = getattr(bpy.ops.meshgen, op_name)
         for meta in preset_mod.PRESETS.values():
             assert op(**meta['params']) == {'FINISHED'}

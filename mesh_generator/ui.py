@@ -15,6 +15,7 @@ def menu_func(self, context):
     self.layout.operator("meshgen.add_bolt", text="螺栓")
     self.layout.operator("meshgen.add_nut", text="螺母")
     self.layout.operator("meshgen.add_button", text="纽扣")
+    self.layout.operator("meshgen.add_glasses", text="眼镜")
 
 
 def register():

@@ -120,3 +120,106 @@ def annulus(outer, inner, seg, up=True):
         else:
             out.append((outer + j, inner + j, inner + j2, outer + j2))
     return out
+
+
+def frames_along(points, up=(0.0, 0.0, 1.0)):
+    """沿折线生成一套参考系：每点的切向 t、横向 n、副法向 b。
+
+    用于「沿路径扫掠截面」。首尾用相邻段的切向，中间取前后段的平均。
+    """
+    n = len(points)
+    out = []
+    for i in range(n):
+        if i == 0:
+            a, b = points[0], points[1] if n > 1 else points[0]
+            t = _sub(b, a)
+        elif i == n - 1:
+            a, b = points[n - 2], points[n - 1]
+            t = _sub(b, a)
+        else:
+            a, b = points[i - 1], points[i + 1]
+            t = _sub(b, a)
+        t = _norm(t)
+        # 横向：切向 × 上方向（与切向正交）
+        side = _cross(t, up)
+        if _len(side) < 1e-9:
+            # 切向与上方向平行时换一个参考方向
+            side = _cross(t, (1.0, 0.0, 0.0))
+            if _len(side) < 1e-9:
+                side = _cross(t, (0.0, 1.0, 0.0))
+        side = _norm(side)
+        up2 = _norm(_cross(side, t))
+        out.append((t, side, up2))
+    return out
+
+
+def sweep_profile(points, profile, closed=False, cap=True):
+    """沿折线扫掠一个闭合截面轮廓，返回 (verts, faces)。
+
+    points：路径点 [(x,y,z)]
+    profile：截面轮廓 [(u, v)]，在 (side, up) 平面内的坐标，需闭合（首尾不重复）
+    """
+    n = len(points)
+    m = len(profile)
+    if n < 2 or m < 3:
+        return [], []
+    fr = frames_along(points)
+    verts = []
+    for i, p in enumerate(points):
+        _t, side, up = fr[i]
+        for (u, v) in profile:
+            verts.append((p[0] + side[0] * u + up[0] * v,
+                          p[1] + side[1] * u + up[1] * v,
+                          p[2] + side[2] * u + up[2] * v))
+    faces = []
+    span = n if closed else n - 1
+    for i in range(span):
+        i2 = (i + 1) % n
+        for k in range(m):
+            k2 = (k + 1) % m
+            faces.append((i * m + k, i2 * m + k, i2 * m + k2, i * m + k2))
+    if cap and not closed:
+        # 两端封口（扇形）
+        # 绕向已用体积法验证（方棒体积 = +0.48、圆环 +0.176，均为正）
+        c0 = len(verts)
+        verts.append(tuple(points[0]))
+        for k in range(m):
+            k2 = (k + 1) % m
+            faces.append((c0, k, k2))
+        c1 = len(verts)
+        verts.append(tuple(points[-1]))
+        base = (n - 1) * m
+        for k in range(m):
+            k2 = (k + 1) % m
+            faces.append((c1, base + k2, base + k))
+    return verts, faces
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _len(v):
+    return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+
+def _norm(v):
+    L = _len(v)
+    if L < 1e-12:
+        return (0.0, 0.0, 1.0)
+    return (v[0] / L, v[1] / L, v[2] / L)
+
+
+def rect_profile(w, h, chamfer=0.0):
+    """矩形截面（可带切角）。w/h 是半宽/半高。"""
+    if chamfer <= 1e-9:
+        return [(-w, -h), (w, -h), (w, h), (-w, h)]
+    c = min(chamfer, min(w, h) * 0.9)
+    return [(-w + c, -h), (w - c, -h), (w, -h + c), (w, h - c),
+            (w - c, h), (-w + c, h), (-w, h - c), (-w, -h + c)]

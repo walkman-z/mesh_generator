@@ -13,12 +13,14 @@ from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator, Panel
 
 from . import (bolt_generator, bow_generator, button_generator, fan_generator,
-               gear_generator, gem_generator, hotreload, live, nut_generator,
-               shell_generator, star_generator, umbrella_generator, wave_generator)
+               gear_generator, gem_generator, glasses_generator, hotreload, live,
+               nut_generator, shell_generator, star_generator, umbrella_generator,
+               wave_generator)
 
 _MODULES = (shell_generator, bow_generator, star_generator,
             gem_generator, fan_generator, umbrella_generator,
-            gear_generator, bolt_generator, nut_generator, button_generator)
+            gear_generator, bolt_generator, nut_generator, button_generator,
+            glasses_generator)
 _ATTRS = tuple(module.SETTINGS for module in _MODULES)          # 参数组在物体上的属性名
 _BY_ATTR = {module.SETTINGS: module for module in _MODULES}     # 属性名 -> 生成器
 _BY_KIND = {module.KIND: module for module in _MODULES}         # 类型 -> 生成器
@@ -46,6 +48,8 @@ def draw_new(layout):
     row = layout.row(align=True)
     row.operator("meshgen.add_nut", text="螺母", icon='ADD')
     row.operator("meshgen.add_button", text="纽扣", icon='ADD')
+    row = layout.row(align=True)
+    row.operator("meshgen.add_glasses", text="眼镜", icon='ADD')
 
 
 def draw_wave(layout, context, obj):
@@ -142,7 +146,8 @@ class MESHGEN_OT_apply_preset(Operator):
                (gem_generator.KIND, "宝石", ""),
                (fan_generator.KIND, "折扇", ""), (umbrella_generator.KIND, "雨伞", ""),
                (gear_generator.KIND, "齿轮", ""), (bolt_generator.KIND, "螺栓", ""),
-               (nut_generator.KIND, "螺母", ""), (button_generator.KIND, "纽扣", "")])
+               (nut_generator.KIND, "螺母", ""), (button_generator.KIND, "纽扣", ""),
+               (glasses_generator.KIND, "眼镜", "")])
     preset: StringProperty()
 
     def execute(self, context):

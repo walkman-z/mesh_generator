@@ -12,6 +12,7 @@
   * 螺栓（六角头 + 螺纹杆）
   * 螺母（六角外形 + 中心孔 + 倒角）
   * 纽扣（圆片 + 边缘圆角 + 正面凹陷 + 孔）
+  * 眼镜（镜框 + 镜片 + 鼻梁 + 镜腿）
 
 编辑模式工具：
   * 波浪化边：把选中一排顶点推成波浪，正弦或方形波形（不改拓扑）
@@ -24,10 +25,10 @@
 bl_info = {
     "name": "网格生成器 (Mesh Generator)",
     "author": "ADMIN",
-    "version": (0, 17, 8),
+    "version": (0, 18, 0),
     "blender": (5, 2, 0),
     "location": "View3D > Add > Mesh；N 面板 > 网格生成器",
-    "description": "参数化生成规律性物品网格：海螺/贝壳、蝴蝶结、多角星、宝石、折扇、雨伞、齿轮、螺栓、螺母、纽扣",
+    "description": "参数化生成规律性物品网格：海螺/贝壳、蝴蝶结、多角星、宝石、折扇、雨伞、齿轮、螺栓、螺母、纽扣、眼镜",
     "category": "Add Mesh",
 }
 
@@ -44,6 +45,7 @@ from . import gear_generator
 from . import bolt_generator
 from . import nut_generator
 from . import button_generator
+from . import glasses_generator
 from . import hotreload
 from . import panels
 from . import ui
@@ -61,6 +63,7 @@ def register():
     bolt_generator.register()
     nut_generator.register()
     button_generator.register()
+    glasses_generator.register()
     hotreload.register()
     panels.register()
     ui.register()
@@ -70,6 +73,7 @@ def unregister():
     ui.unregister()
     panels.unregister()
     hotreload.unregister()
+    glasses_generator.unregister()
     button_generator.unregister()
     nut_generator.unregister()
     bolt_generator.unregister()
