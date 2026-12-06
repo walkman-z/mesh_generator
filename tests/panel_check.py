@@ -29,7 +29,8 @@ from mesh_generator import (live, panels, presets, shell_generator,  # noqa: E40
                             fan_generator, fan_presets, umbrella_generator, umbrella_presets,
                             gear_generator, gear_presets, bolt_generator, bolt_presets,
                             nut_generator, nut_presets, button_generator, button_presets,
-                            glasses_generator, glasses_presets)
+                            glasses_generator, glasses_presets,
+                            pumpkin_generator, pumpkin_presets)
 from mesh_generator.shell_generator import MESHGEN_OT_add_shell  # noqa: E402
 from mesh_generator.bow_generator import MESHGEN_OT_add_bow  # noqa: E402
 from mesh_generator.star_generator import MESHGEN_OT_add_star  # noqa: E402
@@ -41,6 +42,7 @@ from mesh_generator.bolt_generator import MESHGEN_OT_add_bolt  # noqa: E402
 from mesh_generator.nut_generator import MESHGEN_OT_add_nut  # noqa: E402
 from mesh_generator.button_generator import MESHGEN_OT_add_button  # noqa: E402
 from mesh_generator.glasses_generator import MESHGEN_OT_add_glasses  # noqa: E402
+from mesh_generator.pumpkin_generator import MESHGEN_OT_add_pumpkin  # noqa: E402
 
 NEW_BUTTONS = [("meshgen.add_shell", "海螺/贝壳"),
                ("meshgen.add_bow", "蝴蝶结"), ("meshgen.add_star", "多角星"),
@@ -54,7 +56,8 @@ PRESET_TABLES = {shell_generator: presets.PRESETS,
                  umbrella_generator: umbrella_presets.PRESETS,
                  gear_generator: gear_presets.PRESETS, bolt_generator: bolt_presets.PRESETS,
                  nut_generator: nut_presets.PRESETS, button_generator: button_presets.PRESETS,
-                 glasses_generator: glasses_presets.PRESETS}
+                 glasses_generator: glasses_presets.PRESETS,
+                 pumpkin_generator: pumpkin_presets.PRESETS}
 LOCKED_NOTE = "回到物体模式后才能调参数"
 
 Button = namedtuple("Button", "idname text params")
@@ -267,7 +270,8 @@ def main():
             (bolt_generator, MESHGEN_OT_add_bolt, bolt_presets, "螺栓"),
             (nut_generator, MESHGEN_OT_add_nut, nut_presets, "螺母"),
             (button_generator, MESHGEN_OT_add_button, button_presets, "纽扣"),
-            (glasses_generator, MESHGEN_OT_add_glasses, glasses_presets, "眼镜")):
+            (glasses_generator, MESHGEN_OT_add_glasses, glasses_presets, "眼镜"),
+            (pumpkin_generator, MESHGEN_OT_add_pumpkin, pumpkin_presets, "南瓜")):
         table = [(meta['label'], op_cls.bl_idname, meta['params'])
                  for meta in preset_mod.PRESETS.values()]
         rna = operator_rna(op_cls.bl_idname)
@@ -302,6 +306,8 @@ def main():
     button = bpy.context.view_layer.objects.active
     assert bpy.ops.meshgen.add_glasses() == {'FINISHED'}
     glasses = bpy.context.view_layer.objects.active
+    assert bpy.ops.meshgen.add_pumpkin() == {'FINISHED'}
+    pumpkin = bpy.context.view_layer.objects.active
     cube = bpy.data.objects["Cube"]
 
     check_sidebar("没有选中物体", None, valid_icons=valid_icons)
@@ -317,6 +323,7 @@ def main():
     check_sidebar("螺母", nut, owner=nut_generator, valid_icons=valid_icons)
     check_sidebar("纽扣", button, owner=button_generator, valid_icons=valid_icons)
     check_sidebar("眼镜", glasses, owner=glasses_generator, valid_icons=valid_icons)
+    check_sidebar("南瓜", pumpkin, owner=pumpkin_generator, valid_icons=valid_icons)
     check_sidebar("海螺 · 编辑模式", as_in_mode(shell, 'EDIT'), owner=shell_generator, locked=True,
                   valid_icons=valid_icons)
     check_sidebar("蝴蝶结 · 编辑模式", as_in_mode(bow, 'EDIT'), owner=bow_generator, locked=True,
